@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import jwt_runtime
+import mtls_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / 'artifacts/trino.lock.json').read_text())
@@ -276,6 +277,7 @@ def main():
         temp.chmod(0o755)
         opa_checks(temp)
         jwt_runtime.checks(sys.modules[__name__], temp)
+        mtls_runtime.checks(sys.modules[__name__], temp)
         cfg = config_copy(temp / 'tpch-default-access-control')
         shutil.copyfile(ROOT / 'tests/fixtures/tpch.properties', cfg / 'catalog/tpch.properties')
         tpch = start(extra=['-v', f'{cfg}:/etc/trino:ro'], insecure=True)

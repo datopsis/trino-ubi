@@ -44,3 +44,8 @@
 - No publishing, signing, release version, tag or production support claim.
 - Unsigned upstream Trino archives are verified by locked digest only.
 - Full authentication/TLS, multi-node and platform qualification remain pending.
+
+- Add an opt-in guarded PKCS#12 outbound client identity with protected JVM
+  argument-file password delivery, startup validation and native mTLS tests.
+- Bound HTTPS artifact/tool/metadata downloads to three attempts with backoff
+  for connection errors, timeouts, 429 and 5xx; verify locked bytes before use.

@@ -6,3 +6,6 @@ flowchart LR
     Trino -.->|Only with access-control.name=opa: identity, action, resources over HTTPS| OPA[Operator trusted OPA endpoint]
     Policy[Operator policy administration] --> OPA
     OPA -.->|Allow or deny; unavailable fails closed| Trino
+    Secret[Optional owner-only read-only PKCS12 and password mounts] -->|Guarded JVM-wide JSSE identity| Trino
+    Trino -.->|Future Iceberg integration: outbound mTLS| Gateway[Catalog connector listener: dedicated CA only]
+    Boundary[No other service may map the client certificate to an identity] -.-> Gateway
