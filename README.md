@@ -125,3 +125,7 @@ image, and tags trigger no publishing workflow.
 
 See [roadmap](docs/ROADMAP.md), [version policy](docs/VERSION.md),
 [security policy](SECURITY.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Optional outbound mTLS: see the [guarded client keystore profile](docs/CONFIGURATION.md#guarded-outbound-client-keystore-mtls).
+Its client identity is JVM-wide and requires a dedicated CA trusted only by the
+catalog gateway's connector listener.

@@ -2,10 +2,11 @@
 import configparser
 import gzip
 import hashlib
-import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urljoin
+
+from downloads import get
 
 CONFIG = Path(__file__).resolve().parents[1] / 'artifacts/ubi.repo'
 RPM_ARCH = {'amd64': 'x86_64', 'arm64': 'aarch64'}
@@ -29,12 +30,6 @@ def repositories(arch, path=CONFIG):
             raise ValueError('unexpected UBI repository URL')
         result[name] = url
     return result
-
-
-def get(url):
-    return subprocess.check_output(['curl', '--fail', '--silent', '--show-error', '--location',
-                                    '--max-time', '45', '--proto', '=https', '--proto-redir', '=https', url],
-                                   timeout=50)
 
 
 def location(base, href):
