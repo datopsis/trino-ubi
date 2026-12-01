@@ -61,3 +61,7 @@
 - Add per-run certificate fixtures, client-specific native negative tests,
   parsed runtime policy checks and a static verification-downgrade deny scan.
 - Preserve upstream dependencies, hardened execution and blocking scan gates.
+- Add an opt-in guarded PKCS#12 outbound client identity with protected JVM
+  argument-file password delivery, startup validation and native mTLS tests.
+- Bound HTTPS artifact/tool/metadata downloads to three attempts with backoff
+  for connection errors, timeouts, 429 and 5xx; verify locked bytes before use.

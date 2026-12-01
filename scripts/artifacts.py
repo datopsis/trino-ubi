@@ -8,10 +8,10 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
+from downloads import get
 from ubi_repos import RPM_ARCH, load_packages
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,19 +26,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def get(url):
-    if not url.startswith('https://'):
-        raise ValueError('only HTTPS acquisition is allowed')
-    return subprocess.check_output(['curl', '--fail', '--silent', '--show-error',
-                                    '--location', '--retry', '3', '--max-time', '120',
-                                    '--proto', '=https', '--proto-redir', '=https', url])
-
-
 def download(item):
     cache = ROOT / '.cache/artifacts' / item['sha256']
     cache.parent.mkdir(parents=True, exist_ok=True)
     if not cache.exists():
-        cache.write_bytes(get(item['url']))
+        cache.write_bytes(get(item['url'], item))
     if 'size' in item and cache.stat().st_size != item['size']:
         raise ValueError(f"size mismatch: {item['url']}")
     if digest(cache.read_bytes()) != item['sha256']:
@@ -250,12 +242,10 @@ def validate(lock):
 
 def base(name):
     url = f'https://registry.access.redhat.com/v2/ubi9/{name}/manifests/9.8'
-    request = urllib.request.Request(url, headers={'Accept': 'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json'})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        raw = response.read()
-        sha = 'sha256:' + digest(raw)
-        if response.headers['Docker-Content-Digest'] != sha:
-            raise ValueError('base registry digest mismatch')
+    raw, headers = get(url, headers={'Accept': 'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json'}, with_headers=True)
+    sha = 'sha256:' + digest(raw)
+    if headers['Docker-Content-Digest'] != sha:
+        raise ValueError('base registry digest mismatch')
     entries = json.loads(raw)['manifests']
     platforms = {}
     for arch in ARCHES:

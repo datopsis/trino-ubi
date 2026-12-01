@@ -200,14 +200,16 @@ def rejected(base, sql, diagnostic, context=None):
 
 if __name__ == '__main__':
     import jwt_runtime
+    import mtls_runtime
     try:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
             temp.chmod(0o755)
             jwt_runtime.checks(sys.modules[__name__], temp)
+            mtls_runtime.checks(sys.modules[__name__], temp)
     finally:
         for container in CONTAINERS:
-            print(f'--- JWT diagnostics {container} ---\n{logs(container)[-16000:]}', flush=True)
+            print(f'--- JWT/client-keystore diagnostics {container} ---\n{logs(container)[-16000:]}', flush=True)
             command('rm', '-f', container, check=False)
     from tls_runtime import main
     main()
