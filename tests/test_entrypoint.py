@@ -49,7 +49,7 @@ class GuardTests(unittest.TestCase):
                 'http-server.authentication.jwt.principal-field': 'sub',
             }
 
-            def run(config, insecure='false'):
+            def run(config, insecure='false', extra_env=None):
                 path = etc / 'config.properties'
                 if path.exists():
                     path.chmod(0o640)
@@ -58,6 +58,9 @@ class GuardTests(unittest.TestCase):
                 environment = {k: v for k, v in os.environ.items()
                                if k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')}
                 environment['TRINO_UBI_ALLOW_INSECURE'] = insecure
+                environment.pop('TRINO_CLIENT_KEYSTORE_PATH', None)
+                environment.pop('TRINO_CLIENT_KEYSTORE_PASSWORD_FILE', None)
+                environment.update(extra_env or {})
                 return subprocess.run(['bash', '-c', script], env=environment, capture_output=True, text=True)
 
             for profile in ('PASSWORD', 'JWT'):
@@ -81,3 +84,17 @@ class GuardTests(unittest.TestCase):
                 result = run(values | {'http-server.authentication.type': profile}, 'true')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('mixed authentication', result.stderr)
+
+            for extra_env in (
+                {'TRINO_CLIENT_KEYSTORE_PATH': ''},
+                {'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': ''},
+                {'TRINO_CLIENT_KEYSTORE_PATH': 'relative.p12',
+                 'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': str(etc / 'passwords')},
+                {'TRINO_CLIENT_KEYSTORE_PATH': str(etc / 'absent.p12'),
+                 'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': str(etc / 'passwords')},
+            ):
+                for insecure in ('false', 'true'):
+                    with self.subTest(extra_env=extra_env, insecure=insecure):
+                        result = run(values, insecure, extra_env)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('client keystore requires absolute', result.stderr)

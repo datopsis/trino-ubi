@@ -94,6 +94,81 @@ if [[ ${TRINO_UBI_ALLOW_INSECURE:-false} != true || ${authentication_type^^} == 
 else
     printf 'WARNING: explicit insecure test mode; authentication and TLS are deployment responsibilities. Do not expose this listener.\n' >&2
 fi
+# Optional JVM-wide client identity. No password is ever an argument or exported.
+client_options=()
+if [[ -v TRINO_CLIENT_KEYSTORE_PATH || -v TRINO_CLIENT_KEYSTORE_PASSWORD_FILE ]]; then
+    private_mount() {
+        local file=$1 mode
+        [[ $file == /* && -f $file && ! -L $file && -s $file && -r $file && ! -w $file ]] || fail 'client keystore requires absolute, regular, nonempty, readable read-only files (no symlinks)'
+        mode=$(stat -c '%a' "$file")
+        (( (8#$mode & 077) == 0 )) || fail 'client keystore files must have owner-only permissions'
+        [[ $(stat -c '%u' "$file") == "$EUID" ]] || fail 'client keystore files must be owned by the runtime UID'
+    }
+    store=${TRINO_CLIENT_KEYSTORE_PATH:-}
+    password_file=${TRINO_CLIENT_KEYSTORE_PASSWORD_FILE:-}
+    private_mount "$store"
+    private_mount "$password_file"
+    # read -d NUL preserves trailing newlines and detects embedded NUL bytes.
+    unset password
+    password=''
+    if IFS= read -r -d '' password < "$password_file"; then
+        fail 'client keystore password must not contain NUL or line breaks'
+    fi
+    [[ -n $password && $password != *$'\n'* && $password != *$'\r'* ]] || fail 'client keystore password must be nonempty without line breaks'
+    umask 0077
+    client_dir=$(mktemp -d /tmp/trino/client-keystore.XXXXXXXX)
+    trap 'rm -rf -- "$client_dir"' EXIT
+    # Disable JKS compatibility: PKCS12 means PKCS12, not format autodetection.
+    printf 'keystore.type.compat=false\n' > "$client_dir/security.properties"
+    keytool=(/opt/java/bin/keytool "-J-Djava.security.properties=$client_dir/security.properties" -J-Duser.language=en -J-Duser.country=US -J-Duser.timezone=UTC)
+    "${keytool[@]}" -list -v -storetype PKCS12 -keystore "$store" -storepass:file "$password_file" > "$client_dir/list" 2>/dev/null || fail 'client keystore: cannot load PKCS12 (invalid format or password)'
+    # Check every certificate in every chain, not just the leaf or one alias.
+    certificates=0
+    private_key=false
+    now=$(date +%s)
+    while IFS= read -r line; do
+        [[ $line != 'Entry type: PrivateKeyEntry' ]] || private_key=true
+        if [[ $line =~ ^Valid\ from:\ (.*)\ until:\ (.*)$ ]]; then
+            before=$(date -d "${BASH_REMATCH[1]}" +%s) || fail 'client keystore: cannot read certificate validity'
+            after=$(date -d "${BASH_REMATCH[2]}" +%s) || fail 'client keystore: cannot read certificate validity'
+            (( before <= now && now < after )) || fail 'client keystore contains an expired or not-yet-valid certificate'
+            certificates=$((certificates + 1))
+        fi
+    done < "$client_dir/list"
+    [[ $private_key == true ]] || fail 'client keystore requires a private key entry'
+    (( certificates > 0 )) || fail 'client keystore: no certificate validity evidence'
+    # Recover all private keys as JSSE will, rejecting separate/wrong key passwords.
+    "${keytool[@]}" -importkeystore -noprompt -srckeystore "$store" -srcstoretype PKCS12 \
+        -srcstorepass:file "$password_file" -destkeystore "$client_dir/probe.p12" \
+        -deststoretype PKCS12 -deststorepass:file "$password_file" > "$client_dir/import" 2>&1 < /dev/null || fail 'client keystore: private key cannot be recovered'
+    imported=false
+    while IFS= read -r line; do
+        [[ $line != 'Import command completed:'*', 0 entries failed or cancelled' ]] || imported=true
+    done < "$client_dir/import"
+    [[ $imported == true ]] || fail 'client keystore: private key import failed'
+    rm -f "$client_dir/list" "$client_dir/import" "$client_dir/probe.p12"
+    # Java @argument-file syntax: quote and escape each value, including spaces,
+    # backslashes and quotes. The argv contains only this owner-readable file path.
+    argument() {
+        local value=$1
+        value=${value//\\/\\\\}
+        value=${value//\"/\\\"}
+        value=${value//$'\t'/\\t}
+        value=${value//$'\f'/\\f}
+        printf '\"%s\"\n' "$value"
+    }
+    [[ $store != *[[:cntrl:]]* ]] || fail 'client keystore path must not contain control characters'
+    {
+        argument "-Djavax.net.ssl.keyStore=$store"
+        argument '-Djavax.net.ssl.keyStoreType=PKCS12'
+        argument "-Djavax.net.ssl.keyStorePassword=$password"
+    } > "$client_dir/java.args"
+    chmod 0400 "$client_dir/java.args"
+    unset password
+    client_options=("@$client_dir/java.args")
+    umask 0027
+    # The protected argument file remains in the private tmpfs until container exit.
+fi
 # Match upstream foreground launcher properties without shipping daemon launchers.
 # Java is PID 1, inherits the non-root identity, and receives SIGTERM directly.
 exec /opt/java/bin/java -server "-Xmx$heap" \
@@ -105,6 +180,6 @@ exec /opt/java/bin/java -server "-Xmx$heap" \
     -Djava.io.tmpdir=/tmp/trino -Duser.home=/var/lib/trino \
     --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector \
     --sun-misc-unsafe-memory-access=allow \
-    "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
+    "${client_options[@]}" "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
     -Dlog.levels-file=/etc/trino/log.properties -Dlog.enable-console=true \
     -cp '/opt/trino/lib/*' io.trino.server.TrinoServer

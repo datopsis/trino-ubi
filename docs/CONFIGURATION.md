@@ -149,3 +149,57 @@ unless deliberately reviewed: enabling it bulk-allows grant/role management
 operations without asking OPA. The plugin does not supply authentication or
 replace runtime hardening. See the [Trino 484 OPA documentation](https://github.com/trinodb/trino/blob/484/docs/src/main/sphinx/security/opa-access-control.md)
 and the [trust-boundary diagram](diagrams/opa-trust-boundary.mmd).
+
+## Guarded outbound client keystore (mTLS)
+
+Opt in by setting **both** `TRINO_CLIENT_KEYSTORE_PATH` and
+`TRINO_CLIENT_KEYSTORE_PASSWORD_FILE` to absolute mounted paths. These variables
+contain paths only. With neither variable present, the JVM invocation is
+unchanged. An empty variable or a partial pair fails closed, including in the
+insecure test profile. Arbitrary JVM options remain forbidden.
+
+Supply a PKCS#12 file containing a client private key and its certificate chain,
+and a separate nonempty password file with **no trailing newline**, CR or NUL.
+Both must be regular files, not symlinks, owned by UID 10001, with owner-only
+permissions (0400 recommended), readable by UID 10001 and mounted read-only.
+Parent directories must permit UID 10001 traversal and be controlled by the
+operator. Provision files using your secret manager; do not put their contents
+in environment variables, CLI arguments, images or source control. The password
+must also unlock every private key. All certificates in the keystore must be
+currently valid; invalid format/password, absent private keys, expired and
+not-yet-valid certificates refuse startup before Trino starts. Rotate by replacing
+the mounts and restarting; this profile does not hot-reload keys or check revocation.
+
+The entrypoint uses the bundled JRE's `keytool` with password-file input for
+validation. It sets `javax.net.ssl.keyStore`, `javax.net.ssl.keyStoreType=PKCS12`
+and `javax.net.ssl.keyStorePassword` through a Java `@argument-file`, mode 0400 in
+an owner-only directory under `/tmp/trino`. Only the argument-file path appears
+in process arguments. That protected file persists until the container's tmpfs is
+removed. Keep `/tmp/trino` private and ephemeral as in the restricted runtime
+profile. The JVM and processes with the same UID can access these credentials;
+restrict exec, attach/JMX, heap dumps, diagnostic tools and container administration.
+This is not isolation from an administrator or a compromised Trino process.
+
+**This identity is JVM-wide, not catalog-scoped.** Trino has no catalog-level
+client certificate setting. A client certificate may be offered to **ANY TLS
+server that requests one**, including OPA/authz, Rauthy and S3/SeaweedFS, where the
+client uses these JSSE defaults. Some HTTP clients use their own TLS configuration.
+Use a **dedicated CA trusted ONLY by the catalog gateway's connector listener**.
+**No other service may map this certificate to an identity.** Server CA trust and
+hostname verification remain independently required; this profile does not add
+server trust, change the JWT truststore, or disable TLS verification.
+
+Only the verified, isolated, enforcing Trino connector may receive protected-table
+credentials from the gateway's trusted-connector exception (Phase D D3, owner
+decision 5). A client certificate alone does not establish that enforcement or
+justify extending the exception to another process. Listener isolation, gateway
+policy and dedicated-CA deployment are operator responsibilities.
+
+Native CI checks startup guards, real Trino SQL with this profile enabled, password
+absence from argv/environment/ps/logs, protected argument-file permissions, and a
+real default-JSSE mTLS exchange against a dedicated-CA stub (including rejection
+without a client certificate). The probe runs in the exact image using the generated
+argument file. Main's minimal plugin inventory has no Iceberg connector: this does
+**not** qualify the Iceberg REST catalog client, real catalog gateway credential
+release, OPA/Rauthy/S3 client-certificate behavior, rotation, or deployment isolation.
+Those require separate integration qualification on the Iceberg branch.
