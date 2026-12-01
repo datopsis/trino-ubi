@@ -15,7 +15,8 @@ from jwt_runtime import openssl
 def checks(r, temp):
     material = temp / 'mtls'
     material.mkdir(mode=0o755)
-    password = 'ephemeral ' + secrets.token_hex(24) + '\\"#\tend'
+    marker = secrets.token_hex(24)
+    password = 'ephemeral ' + marker + '\\"#\tend'
     secret = material / 'password'
     secret.write_text(password)
     ca_key, ca = material / 'ca.key', material / 'ca.pem'
@@ -39,6 +40,10 @@ def checks(r, temp):
     def keytool(*args):
         subprocess.run(['keytool', *map(str, args)], check=True, capture_output=True)
 
+    short = material / 'short-password'
+    short.write_text('x')
+    openssl('pkcs12', '-export', '-inkey', material / 'client.key', '-in', material / 'client.pem',
+            '-certfile', ca, '-out', material / 'short.p12', '-passout', f'file:{short}')
     simple = material / 'simple-password'
     simple.write_text(secrets.token_hex(24))
     for name, kind, start in [('expired.p12', 'PKCS12', '2000/01/01 00:00:00'),
@@ -58,6 +63,7 @@ def checks(r, temp):
     (material / 'cr').write_text(password + '\r')
     (material / 'nul').write_bytes(password.encode() + b'\0extra')
     (material / 'garbage').write_text('not a keystore')
+    (material / 'writable.p12').write_bytes((material / 'client.p12').read_bytes())
     (material / 'unreadable').write_text('fixture')
     (material / 'link.p12').symlink_to('client.p12')
     (material / 'directory').mkdir()
@@ -98,17 +104,27 @@ public class Client {
         if file.is_file() and not file.is_symlink():
             file.chmod(0o400)
             subprocess.run(['sudo', 'chown', '10001:0', str(file)], check=True)
+    subprocess.run(['sudo', 'chmod', '600', str(material / 'writable.p12')], check=True)
     subprocess.run(['sudo', 'chmod', '000', str(material / 'unreadable')], check=True)
     (material / 'password-link').symlink_to('password')
     (material / 'group-readable').write_bytes(b'fixture')
     (material / 'group-readable').chmod(0o440)
     subprocess.run(['sudo', 'chown', '10001:0', str(material / 'group-readable')], check=True)
 
-    def start(store='client.p12', pw='password', extra=(), mount_mode='ro'):
+    cfg = r.config_copy(temp / 'client-keystore-config')
+    profile = cfg / 'client-keystore.properties'
+
+    def start(store='client.p12', pw='password', mount_mode='ro', fields=None):
+        values = fields if fields is not None else {
+            'path': '/mtls/' + store if store else '',
+            'type': 'PKCS12', 'password-file': '/mtls/' + pw if pw else ''}
+        profile.chmod(0o640) if profile.exists() else None
+        profile.write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
+        subprocess.run(['sudo', 'chgrp', '0', str(profile)], check=True)
+        profile.chmod(0o440)
         return r.start(insecure=True, extra=[
             '--add-host', 'host.docker.internal:host-gateway', '-v', f'{material}:/mtls:{mount_mode}',
-            '-e', f'TRINO_CLIENT_KEYSTORE_PATH={"/mtls/" + store if store else ""}',
-            '-e', f'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE={"/mtls/" + pw if pw else ""}', *extra])
+            '-v', f'{cfg}:/etc/trino:ro'])
 
     try:
         name = start()
@@ -123,7 +139,7 @@ public class Client {
         for output in (r.command('exec', name, 'cat', '/proc/1/cmdline').stdout,
                        r.command('exec', name, 'cat', '/proc/1/environ').stdout,
                        r.command('top', name, '-eo', 'pid,args').stdout, r.logs(name)):
-            assert password not in output, 'client keystore password exposed'
+            assert marker not in output, 'client keystore password exposed'
         trust_args = '/tmp/trino/trust.args'
         # The test truststore has a separate password, also kept off argv.
         r.command('exec', name, 'bash', '-c',
@@ -135,9 +151,13 @@ public class Client {
         assert failed.returncode != 0 and not identities, 'mTLS admitted a client without a certificate'
         r.command(*probe, '@' + argument_file, '-cp', '/mtls', 'Client', url)
         assert 'isolated-connector' in str(identities), identities
-        assert password not in r.logs(name)
+        assert marker not in r.logs(name)
         print('PASS client keystore: guarded Trino SQL, private @file, argv/env/ps/log secrecy; default JSSE mTLS verifies dedicated client identity and rejects absent cert', flush=True)
         r.command('stop', '--time', '30', name)
+        name = start('short.p12', 'short-password')
+        r.ready(name, r.endpoint(name, 8080))
+        r.command('stop', '--time', '30', name)
+        print('PASS client keystore: existing PKCS12 with a one-character password', flush=True)
         cases = [
             ('', 'password', 'absolute, regular'), ('client.p12', '', 'absolute, regular'),
             ('absent', 'password', 'absolute, regular'), ('directory', 'password', 'absolute, regular'),
@@ -156,11 +176,16 @@ public class Client {
         for store, pw, diagnostic in cases:
             name = start(store, pw)
             r.wait_exit(name, diagnostic)
-            assert password not in r.logs(name)
+            assert marker not in r.logs(name)
             print(f'PASS client keystore negative: {store or "missing-store"}/{pw or "missing-password"}', flush=True)
-        for variable in ('TRINO_CLIENT_KEYSTORE_PATH', 'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE'):
-            r.wait_exit(start(extra=['-e', f'{variable}=relative']), 'absolute, regular')
-        r.wait_exit(start(mount_mode='rw'), 'absolute, regular')
+        valid = {'path': '/mtls/client.p12', 'type': 'PKCS12', 'password-file': '/mtls/password'}
+        for field in valid:
+            r.wait_exit(start(fields={k: v for k, v in valid.items() if k != field}), 'requires only path, type and password-file')
+        for field in ('path', 'password-file'):
+            r.wait_exit(start(fields=valid | {field: 'relative'}), 'absolute, regular')
+        r.wait_exit(start(fields=valid | {'type': 'JKS'}), 'type must be PKCS12')
+        r.wait_exit(start(fields=valid | {'options': '-Dunsafe=true'}), 'requires only path, type and password-file')
+        r.wait_exit(start('writable.p12', mount_mode='rw'), 'absolute, regular')
     finally:
         server.shutdown()
         server.server_close()

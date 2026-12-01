@@ -49,7 +49,7 @@ class GuardTests(unittest.TestCase):
                 'http-server.authentication.jwt.principal-field': 'sub',
             }
 
-            def run(config, insecure='false', extra_env=None):
+            def run(config, insecure='false'):
                 path = etc / 'config.properties'
                 if path.exists():
                     path.chmod(0o640)
@@ -58,9 +58,6 @@ class GuardTests(unittest.TestCase):
                 environment = {k: v for k, v in os.environ.items()
                                if k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')}
                 environment['TRINO_UBI_ALLOW_INSECURE'] = insecure
-                environment.pop('TRINO_CLIENT_KEYSTORE_PATH', None)
-                environment.pop('TRINO_CLIENT_KEYSTORE_PASSWORD_FILE', None)
-                environment.update(extra_env or {})
                 return subprocess.run(['bash', '-c', script], env=environment, capture_output=True, text=True)
 
             for profile in ('PASSWORD', 'JWT'):
@@ -85,16 +82,26 @@ class GuardTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('mixed authentication', result.stderr)
 
-            for extra_env in (
-                {'TRINO_CLIENT_KEYSTORE_PATH': ''},
-                {'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': ''},
-                {'TRINO_CLIENT_KEYSTORE_PATH': 'relative.p12',
-                 'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': str(etc / 'passwords')},
-                {'TRINO_CLIENT_KEYSTORE_PATH': str(etc / 'absent.p12'),
-                 'TRINO_CLIENT_KEYSTORE_PASSWORD_FILE': str(etc / 'passwords')},
+            profile = etc / 'client-keystore.properties'
+            for contents, diagnostic in (
+                ('', 'secret file'),
+                ('type=PKCS12\n', 'requires only path, type and password-file'),
+                ('path=/missing\ntype=JKS\npassword-file=/missing\n', 'type must be PKCS12'),
+                ('path=relative\ntype=PKCS12\npassword-file=/missing\n', 'requires absolute'),
+                ('path=/missing\ntype=PKCS12\npassword-file=/missing\n', 'requires absolute'),
+                ('path=/missing\npath=/other\ntype=PKCS12\npassword-file=/missing\n', 'duplicate property'),
+                ('path=/missing\ntype=PKCS12\npassword-file=/missing\noptions=-Dunsafe=true\n', 'requires only'),
             ):
+                profile.chmod(0o640) if profile.exists() else None
+                profile.write_text(contents)
+                profile.chmod(0o440)
                 for insecure in ('false', 'true'):
-                    with self.subTest(extra_env=extra_env, insecure=insecure):
-                        result = run(values, insecure, extra_env)
+                    with self.subTest(contents=contents, insecure=insecure):
+                        result = run(values, insecure)
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertIn('client keystore requires absolute', result.stderr)
+                        self.assertIn(diagnostic, result.stderr)
+            profile.unlink()
+            profile.symlink_to(etc / 'absent-profile')
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('must be a regular file, not a symlink', result.stderr)

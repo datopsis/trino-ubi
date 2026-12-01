@@ -152,11 +152,22 @@ and the [trust-boundary diagram](diagrams/opa-trust-boundary.mmd).
 
 ## Guarded outbound client keystore (mTLS)
 
-Opt in by setting **both** `TRINO_CLIENT_KEYSTORE_PATH` and
-`TRINO_CLIENT_KEYSTORE_PASSWORD_FILE` to absolute mounted paths. These variables
-contain paths only. With neither variable present, the JVM invocation is
-unchanged. An empty variable or a partial pair fails closed, including in the
-insecure test profile. Arbitrary JVM options remain forbidden.
+Opt in by mounting `/etc/trino/client-keystore.properties` read-only, with exactly
+three fields (paths are placeholders for secret-manager mounts):
+
+```properties
+path=/run/secrets/catalog-client.p12
+type=PKCS12
+password-file=/run/secrets/catalog-client-password
+```
+
+This follows the Iceberg draft's `truststore.properties` contract. The profile
+file contains paths only and follows the protected configuration-file rules above
+(mode 0440, readable by UID 10001, not writable or world-readable). It must be a
+regular file, not a symlink. With no profile file, the JVM invocation is unchanged.
+An empty profile, missing/extra/duplicate fields, unsupported type or invalid
+material fails closed, including in the insecure test profile. Arbitrary JVM
+options and password environment overrides are not provided.
 
 Supply a PKCS#12 file containing a client private key and its certificate chain,
 and a separate nonempty password file with **no trailing newline**, CR or NUL.

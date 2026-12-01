@@ -96,7 +96,7 @@ else
 fi
 # Optional JVM-wide client identity. No password is ever an argument or exported.
 client_options=()
-if [[ -v TRINO_CLIENT_KEYSTORE_PATH || -v TRINO_CLIENT_KEYSTORE_PASSWORD_FILE ]]; then
+if [[ -e /etc/trino/client-keystore.properties || -L /etc/trino/client-keystore.properties ]]; then
     private_mount() {
         local file=$1 mode
         [[ $file == /* && -f $file && ! -L $file && -s $file && -r $file && ! -w $file ]] || fail 'client keystore requires absolute, regular, nonempty, readable read-only files (no symlinks)'
@@ -104,8 +104,14 @@ if [[ -v TRINO_CLIENT_KEYSTORE_PATH || -v TRINO_CLIENT_KEYSTORE_PASSWORD_FILE ]]
         (( (8#$mode & 077) == 0 )) || fail 'client keystore files must have owner-only permissions'
         [[ $(stat -c '%u' "$file") == "$EUID" ]] || fail 'client keystore files must be owned by the runtime UID'
     }
-    store=${TRINO_CLIENT_KEYSTORE_PATH:-}
-    password_file=${TRINO_CLIENT_KEYSTORE_PASSWORD_FILE:-}
+    [[ -f /etc/trino/client-keystore.properties && ! -L /etc/trino/client-keystore.properties ]] || fail 'client-keystore.properties must be a regular file, not a symlink'
+    declare -A client
+    secret_file /etc/trino/client-keystore.properties
+    read_properties /etc/trino/client-keystore.properties client
+    [[ ${#client[@]} == 3 && -v client[path] && -v client[type] && -v client[password-file] ]] || fail 'client-keystore.properties requires only path, type and password-file'
+    [[ ${client[type]} == PKCS12 ]] || fail 'client keystore type must be PKCS12'
+    store=${client[path]}
+    password_file=${client[password-file]}
     private_mount "$store"
     private_mount "$password_file"
     # read -d NUL preserves trailing newlines and detects embedded NUL bytes.
@@ -138,15 +144,19 @@ if [[ -v TRINO_CLIENT_KEYSTORE_PATH || -v TRINO_CLIENT_KEYSTORE_PASSWORD_FILE ]]
     [[ $private_key == true ]] || fail 'client keystore requires a private key entry'
     (( certificates > 0 )) || fail 'client keystore: no certificate validity evidence'
     # Recover all private keys as JSSE will, rejecting separate/wrong key passwords.
+    # keytool requires a >=6-character destination password even when an existing
+    # source PKCS12 legitimately uses a shorter one. Use an unrelated random
+    # password for this throwaway recovery probe, never exposed in argv/env.
+    od -An -N32 -tx1 -w32 /dev/urandom > "$client_dir/probe.password"
     "${keytool[@]}" -importkeystore -noprompt -srckeystore "$store" -srcstoretype PKCS12 \
         -srcstorepass:file "$password_file" -destkeystore "$client_dir/probe.p12" \
-        -deststoretype PKCS12 -deststorepass:file "$password_file" > "$client_dir/import" 2>&1 < /dev/null || fail 'client keystore: private key cannot be recovered'
+        -deststoretype PKCS12 -deststorepass:file "$client_dir/probe.password" > "$client_dir/import" 2>&1 < /dev/null || fail 'client keystore: private key cannot be recovered'
     imported=false
     while IFS= read -r line; do
         [[ $line != 'Import command completed:'*', 0 entries failed or cancelled' ]] || imported=true
     done < "$client_dir/import"
     [[ $imported == true ]] || fail 'client keystore: private key import failed'
-    rm -f "$client_dir/list" "$client_dir/import" "$client_dir/probe.p12"
+    rm -f "$client_dir/list" "$client_dir/import" "$client_dir/probe.p12" "$client_dir/probe.password"
     # Java @argument-file syntax: quote and escape each value, including spaces,
     # backslashes and quotes. The argv contains only this owner-readable file path.
     argument() {
