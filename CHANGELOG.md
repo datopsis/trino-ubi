@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Pin inherited glibc, glibc-common, glibc-minimal-langpack and libgcc updates
+  alongside libstdc++/zlib for both architectures, with verified RPM signatures,
+  hashes and exact NEVRAs. Reject unknown, missing, duplicate or inconsistent
+  RPM lock entries; preserve the existing vulnerability gates.
+- Update signed Temurin JRE inputs from 25.0.5+8 to 25.0.5.1+2 on both
+  architectures. The patch addresses CVE-2026-114938 on x64 and corrects
+  distrusted CA root handling in the default truststore.
+
 - Add a guarded JWT bearer authentication profile for issuer-provided tokens:
   require HTTPS-only access, protected key material or HTTPS JWKS, explicit
   issuer, audience and principal, and retain internal TLS/shared-secret guards.
