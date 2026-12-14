@@ -12,11 +12,12 @@ import zipfile
 from pathlib import Path
 
 from downloads import get
-from ubi_repos import RPM_ARCH, load_packages
+from ubi_repos import RPM_ARCH, load_packages, repositories
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'artifacts/trino.lock.json'
 ARCHES = {'amd64': ('x86_64', 'x64'), 'arm64': ('aarch64', 'aarch64')}
+RUNTIME_RPMS = ('glibc', 'glibc-common', 'glibc-minimal-langpack', 'libgcc', 'libstdc++', 'zlib')
 ADOPTIUM = '3B04D753C9050D9A5D343F39843C48A565F8F04B'
 REDHAT = ['567E347AD0044ADE55BA8A5F199E2F91FD431D51',
           '7E4624258C406535D56D6F135054E4A45A6340B3']
@@ -232,11 +233,26 @@ def validate(lock):
     for arch, item in lock['architectures'].items():
         if item['jre']['signer'] != ADOPTIUM:
             raise ValueError('unexpected JRE publisher identity')
-        if {p['name'] for p in item['rpms']} != {'libstdc++', 'zlib'}:
+        if (len(item['rpms']) != len(RUNTIME_RPMS)
+                or {p['name'] for p in item['rpms']} != set(RUNTIME_RPMS)):
             raise ValueError('unexpected runtime RPM set')
         for rpm in item['rpms']:
             if rpm['architecture'] != ARCHES[arch][0]:
                 raise ValueError('wrong RPM architecture')
+            name, machine = rpm['name'], rpm['architecture']
+            match = re.fullmatch(rf'{re.escape(name)}-([0-9]+):([A-Za-z0-9.+~^_]+)-([A-Za-z0-9.+~^_]+)\.{machine}',
+                                 rpm['nevra'])
+            if not match:
+                raise ValueError('exact RPM NEVRA required')
+            _, version, release = match.groups()
+            filename = f'{name}-{version}-{release}.{machine}.rpm'
+            if (rpm['filename'] != filename
+                    or rpm['url'] != repositories(arch)['baseos'] + f'Packages/{name[0]}/{filename}'):
+                raise ValueError('RPM location differs from pinned NEVRA')
+            if (not re.fullmatch('[a-f0-9]{64}', rpm['sha256'])
+                    or type(rpm['size']) is not int or rpm['size'] <= 0
+                    or not rpm['source_rpm'].endswith(f'-{version}-{release}.src.rpm')):
+                raise ValueError('RPM hash, size and source version required')
 
 
 def base(name):
@@ -270,7 +286,7 @@ def resolve_rpms(architecture):
     arch = next(a for a, rpm_arch in RPM_ARCH.items() if rpm_arch == architecture)
     packages = load_packages(arch)
     result = []
-    for name in ('libstdc++', 'zlib'):
+    for name in RUNTIME_RPMS:
         matches = [p for p in packages if p['name'] == name and p['architecture'] == architecture]
         if len(matches) != 1:
             raise ValueError(f'expected one current RPM for {name}; review repository metadata')
