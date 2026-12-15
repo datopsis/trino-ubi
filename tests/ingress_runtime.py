@@ -5,6 +5,15 @@ import shutil
 import subprocess
 
 
+def is_loopback_socket(table, address):
+    # Native Linux amd64/arm64 /proc encodes each 32-bit word little-endian.
+    # Java's IPv4 bind may use an AF_INET6 socket with ::ffff:127.0.0.1.
+    return (table, address) in {
+        ('tcp', '0100007F'),
+        ('tcp6', '0000000000000000FFFF00000100007F'),
+    }
+
+
 def checks(r, temp, settings, write, token, cfg):
     probe = temp / 'ingress-probe'
     probe.mkdir(mode=0o755)
@@ -43,7 +52,7 @@ def checks(r, temp, settings, write, token, cfg):
                     fields = line.split()
                     address, hexport = fields[1].split(':')
                     if fields[3] == '0A' and int(hexport, 16) in (port, 8444):
-                        assert table == 'tcp' and address == '0100007F', line
+                        assert is_loopback_socket(table, address), line
                         seen.add(int(hexport, 16))
             assert seen == {port, 8444}, seen
             ip = json.loads(r.command('inspect', name).stdout)[0]['NetworkSettings']['Networks'][network]['IPAddress']
