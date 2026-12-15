@@ -282,9 +282,9 @@ def main():
         mtls_runtime.checks(sys.modules[__name__], temp)
         cfg = config_copy(temp / 'tpch-default-access-control')
         (cfg / 'catalog/tpch.properties').write_text(
-            'connector.name=${ENV:TRINO_TEST_CONNECTOR}\ntpch.splits-per-node=${ENV:TRINO_TEST_SPLITS}\n')
+            'connector.name=tpch\ntpch.splits-per-node=${ENV:TRINO_TEST_SPLITS}\n')
         tpch = start(extra=['-v', f'{cfg}:/etc/trino:ro',
-                            '-e', 'TRINO_TEST_CONNECTOR=tpch', '-e', 'TRINO_TEST_SPLITS=2'], insecure=True)
+                            '-e', 'TRINO_TEST_SPLITS=2'], insecure=True)
         tpch_base = endpoint(tpch, 8080)
         ready(tpch, tpch_base)
         assert query(tpch_base, 'SELECT count(*) FROM tpch.tiny.nation') == [[25]]
