@@ -19,7 +19,9 @@ import jwt_runtime
 import mtls_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = json.loads((ROOT / 'artifacts/trino.lock.json').read_text())
+sys.path.insert(0, str(ROOT / 'scripts'))
+from artifacts import selected_lock
+LOCK = selected_lock(os.environ.get('JAVA_VARIANT', 'java25'))
 RUNTIME = os.environ.get('CONTAINER_RUNTIME', 'podman')
 IMAGE = os.environ.get('IMAGE', 'localhost/trino-ubi:dev')
 CONTAINERS = []

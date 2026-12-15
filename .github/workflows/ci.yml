@@ -42,15 +42,29 @@ jobs:
       - name: Policy regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
   native:
-    name: native image (${{ matrix.arch }})
+    name: ${{ matrix.job_name }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
+            variant: java25
+            job_name: native image (amd64)
             machine: x86_64
             runner: ubuntu-24.04
           - arch: arm64
+            variant: java25
+            job_name: native image (arm64)
+            machine: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            variant: java27-qualification
+            job_name: Java 27 qualification (amd64)
+            machine: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            variant: java27-qualification
+            job_name: Java 27 qualification (arm64)
             machine: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
@@ -59,6 +73,8 @@ jobs:
       CONTAINER_RUNTIME: docker
       IMAGE: localhost/trino-ubi:ci
       ARCHITECTURE: ${{ matrix.arch }}
+      JAVA_VARIANT: ${{ matrix.variant }}
+      TLS_OPENSSL: ${{ github.workspace }}/.cache/tls-tools/${{ matrix.arch }}/openssl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,16 +85,19 @@ jobs:
         run: |
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           sudo apt-get update -qq
-          sudo apt-get install -y rpm gnupg python3-rpm openssl
+          sudo apt-get install -y rpm gnupg python3-rpm openssl cpio
       - name: Acquire verified inputs and assemble offline
         id: build
-        run: bash scripts/build.sh "$ARCHITECTURE"
+        run: bash scripts/build.sh "$ARCHITECTURE" "$JAVA_VARIANT"
       - name: Export image for independent scanners
         id: export
         run: |
           mkdir reports
           test "$(docker inspect --format '{{.Architecture}}' "$IMAGE")" = "$ARCHITECTURE"
           docker save -o "$RUNNER_TEMP/image.tar" "$IMAGE"
+      - name: Acquire signed OpenSSL 3.5 test CLI (runner OpenSSL lacks hybrid groups)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/tls_tools.py --arch "$ARCHITECTURE"
       # Includes OPA behavior and guarded JWT/TLS with per-run CA and HTTPS JWKS on each native host.
       - name: Restricted runtime and real SQL tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -87,7 +106,7 @@ jobs:
         if: ${{ !cancelled() && steps.export.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runtime-${{ matrix.arch }}
+          name: runtime-${{ matrix.arch }}-${{ matrix.variant }}
           path: reports/runtime.txt
           if-no-files-found: error
           retention-days: 14
@@ -139,7 +158,7 @@ jobs:
         if: ${{ !cancelled() && steps.export.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-${{ matrix.arch }}
+          name: evidence-${{ matrix.arch }}-${{ matrix.variant }}
           path: reports/
           if-no-files-found: error
           retention-days: 14

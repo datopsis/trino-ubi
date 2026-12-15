@@ -1,5 +1,9 @@
 # Configuration and responsibility
 
+TLS policy is selected by `TRINO_CRYPTO_PROFILE` (default `hybrid-pq`); see
+[profiles and Java variant qualification](PQ-QUALIFICATION.md). Both variants
+require TLS 1.3; Java 25 explicitly retains classical key exchange.
+
 The only qualified topology in this increment is one coordinator that also
 executes worker tasks: `coordinator=true` and
 `node-scheduler.include-coordinator=true`. Multi-node deployment is deferred.

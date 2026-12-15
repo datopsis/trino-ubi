@@ -23,6 +23,53 @@ REDHAT = ['567E347AD0044ADE55BA8A5F199E2F91FD431D51',
           '7E4624258C406535D56D6F135054E4A45A6340B3']
 
 
+VARIANTS = ('java25', 'java27-qualification')
+JAVA27_RELEASE = 'jdk-27.0.1.1+4'
+
+
+def selected_lock(variant='java25', path=LOCK):
+    if variant not in VARIANTS:
+        raise ValueError('unknown Java variant')
+    raw = path.read_bytes()
+    lock = json.loads(raw)
+    if variant == 'java27-qualification':
+        overlay = json.loads((path.parent / 'java27.lock.json').read_text())
+        if (set(overlay) != {'schema', 'base_lock_sha256', 'release', 'architectures'}
+                or overlay['schema'] != 1 or overlay['base_lock_sha256'] != digest(raw)
+                or overlay['release'] != JAVA27_RELEASE
+                or set(overlay['architectures']) != set(ARCHES)):
+            raise ValueError('Java 27 overlay must bind the exact default lock and release')
+        for arch in ARCHES:
+            entry = overlay['architectures'][arch]
+            if set(entry) != {'jre', 'bundle_sha256'} or entry['jre']['version'] != JAVA27_RELEASE:
+                raise ValueError('invalid Java 27 architecture overlay')
+            lock['architectures'][arch].update(entry)
+    validate(lock)
+    return lock
+
+
+def validate_jre(jre, arch):
+    # Exact GA release + architecture + official repository. Never latest/EA at build time.
+    match = re.fullmatch(r'jdk-(25|27)\.(\d+)\.(\d+)(?:\.(\d+))?\+(\d+)', jre['version'])
+    if not match:
+        raise ValueError('exact supported GA JRE version required')
+    major = match[1]
+    if major == '27' and jre['version'] != JAVA27_RELEASE:
+        raise ValueError('unqualified Java 27 release')
+    version = jre['version'][4:].replace('+', '_')
+    tag = jre['version'].replace('+', '%2B')
+    name = f'OpenJDK{major}U-jre_{ARCHES[arch][1]}_linux_hotspot_{version}.tar.gz'
+    expected = f'https://github.com/adoptium/temurin{major}-binaries/releases/download/{tag}/{name}'
+    if (set(jre) != {'url', 'sha256', 'size', 'version', 'signature', 'signer'}
+            or jre['url'] != expected or jre['signature']['url'] != expected + '.sig'
+            or jre['signer'] != ADOPTIUM):
+        raise ValueError('unexpected JRE release, architecture or publisher')
+    for item in (jre, jre['signature']):
+        if (type(item['size']) is not int or item['size'] <= 0
+                or not re.fullmatch('[a-f0-9]{64}', item['sha256'])):
+            raise ValueError('JRE hash and size required')
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -231,8 +278,7 @@ def validate(lock):
                 walk(item)
     walk(lock)
     for arch, item in lock['architectures'].items():
-        if item['jre']['signer'] != ADOPTIUM:
-            raise ValueError('unexpected JRE publisher identity')
+        validate_jre(item['jre'], arch)
         if (len(item['rpms']) != len(RUNTIME_RPMS)
                 or {p['name'] for p in item['rpms']} != set(RUNTIME_RPMS)):
             raise ValueError('unexpected runtime RPM set')
@@ -348,13 +394,14 @@ def main():
     parser.add_argument('command', choices=['validate', 'fetch', 'refresh'])
     parser.add_argument('--lock', type=Path, default=LOCK)
     parser.add_argument('--arch', choices=ARCHES)
+    parser.add_argument('--java-variant', choices=VARIANTS, default='java25')
     parser.add_argument('--version')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if args.command == 'refresh':
         refresh(args.version or json.loads(args.lock.read_text())['trino']['version'], args.output or ROOT / 'candidates/trino.lock.json')
     else:
-        lock = json.loads(args.lock.read_text())
+        lock = selected_lock(args.java_variant, args.lock)
         validate(lock)
         verify_keys(lock)
         if args.command == 'fetch':
