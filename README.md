@@ -29,6 +29,9 @@ SHA-256 lock is this project's reviewable record of exact bytes, **not proof of
 publisher identity**. Neither the GitHub digest nor acquisition is described as
 signature verification. See [artifact acquisition](docs/ARTIFACT-ACQUISITION.md).
 
+For PQ ingress, an explicit guarded [loopback proxy mode](docs/CONFIGURATION.md#guarded-loopback-ingress-proxy-pq-step-1)
+places nginx-ubi in the same network namespace. Direct HTTPS remains the default.
+
 ## Build and verify
 
 Linux prerequisites: Python 3.11+, curl, GnuPG, RPM/rpmkeys, Git, and Podman or
