@@ -7,6 +7,8 @@ fail() { printf 'trino-entrypoint: %s\n' "$*" >&2; exit 1; }
 [[ $# == 0 ]] || fail 'arguments are not supported; mount configuration at /etc/trino'
 [[ -z ${JAVA_TOOL_OPTIONS:-}${JDK_JAVA_OPTIONS:-}${_JAVA_OPTIONS:-} ]] || fail 'Java option environment overrides are forbidden'
 case ${TRINO_UBI_ALLOW_INSECURE:-false} in true|false) ;; *) fail 'TRINO_UBI_ALLOW_INSECURE must be true or false' ;; esac
+ingress=${TRINO_UBI_INGRESS-direct}
+case $ingress in direct|loopback-proxy) ;; *) fail 'TRINO_UBI_INGRESS must be direct or loopback-proxy' ;; esac
 heap=${TRINO_HEAP_SIZE:-1G}
 [[ $heap =~ ^[1-9][0-9]*[MG]$ ]] || fail 'TRINO_HEAP_SIZE must be an integer followed by M or G'
 
@@ -69,9 +71,34 @@ secret_file() {
     mode=$(stat -c '%a' "$file")
     (( (8#$mode & 7) == 0 )) || fail "secret file must not be world-accessible: $file"
 }
-# The isolated-test exception waives login only; transport never falls back.
-[[ ${config[http-server.http.enabled]:-} == false && ${config[http-server.https.enabled]:-} == true ]] || fail 'HTTPS enabled and HTTP disabled are required'
-[[ ${config[http-server.https.port]:-} == 8443 ]] || fail 'HTTPS port 8443 is required'
+# Airlift 451 uses node.bind-ip for BOTH listeners. Keep internal TLS on a
+# separate loopback port, leaving nginx's 8443 free in the shared namespace.
+ingress_options=()
+if [[ $ingress == loopback-proxy ]]; then
+    [[ ${TRINO_UBI_ALLOW_INSECURE:-false} == false ]] || fail 'loopback-proxy forbids the insecure test opt-out'
+    [[ ${config[http-server.authentication.type]:-} == JWT ]] || fail 'loopback-proxy requires exactly JWT; password and mixed authentication are forbidden'
+    [[ ${node[node.bind-ip]:-} == 127.0.0.1 && ${node[node.internal-address]:-} == 127.0.0.1 ]] || fail 'loopback-proxy requires node.bind-ip=127.0.0.1 and node.internal-address=127.0.0.1'
+    [[ ! -v node[node.ip] ]] || fail 'loopback-proxy forbids legacy node.ip'
+    for key in "${!config[@]}"; do
+        [[ $key != node.* ]] || fail 'loopback-proxy requires node settings only in node.properties'
+    done
+    [[ ${config[http-server.http.enabled]:-} == true && ${config[http-server.https.enabled]:-} == true ]] || fail 'loopback-proxy requires HTTP and internal HTTPS enabled'
+    [[ ${config[http-server.https.port]:-} == 8444 ]] || fail 'loopback-proxy requires internal HTTPS port 8444'
+    [[ ${config[discovery.uri]:-} == https://127.0.0.1:8444 ]] || fail 'loopback-proxy requires discovery.uri=https://127.0.0.1:8444'
+    [[ ${config[http-server.process-forwarded]:-} == true ]] || fail 'loopback-proxy requires http-server.process-forwarded=true'
+    # TRUE selects InsecureAuthenticator, NOT JWT, on unforwarded HTTP in Trino
+    # 484. Forwarded HTTPS selects JWT; other HTTP must fail with 403.
+    [[ ${config[http-server.authentication.allow-insecure-over-http]:-false} == false ]] || fail 'insecure HTTP authentication is forbidden'
+    port=${config[http-server.http.port]-8081}
+    [[ $port =~ ^[1-9][0-9]{3,4}$ ]] || fail 'loopback-proxy HTTP port requires canonical decimal notation'
+    [[ $port != 8443 && $port != 8444 ]] || fail 'loopback-proxy HTTP port conflicts with ingress or internal HTTPS'
+    ingress_options+=("-Dhttp-server.http.port=$port")
+fi
+# The isolated-test exception waives login only; direct transport never falls back.
+if [[ $ingress == direct ]]; then
+    [[ ${config[http-server.http.enabled]:-} == false && ${config[http-server.https.enabled]:-} == true ]] || fail 'HTTPS enabled and HTTP disabled are required'
+    [[ ${config[http-server.https.port]:-} == 8443 ]] || fail 'HTTPS port 8443 is required'
+fi
 [[ ${config[http-server.authentication.allow-insecure-over-http]:-false} == false ]] || fail 'insecure HTTP authentication is forbidden'
 [[ ${config[internal-communication.https.required]:-} == true ]] || fail 'internal-communication.https.required=true is required'
 [[ -n ${config[internal-communication.shared-secret]:-} ]] || fail 'internal-communication.shared-secret is required in read-only configuration'
@@ -229,6 +256,6 @@ exec /opt/java/bin/java -server "-Xmx$heap" \
     -Djava.io.tmpdir=/tmp/trino -Duser.home=/var/lib/trino \
     --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector \
     --sun-misc-unsafe-memory-access=allow \
-    "${trust_options[@]}" "${client_options[@]}" "${tls_options[@]}" "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
+    "${ingress_options[@]}" "${trust_options[@]}" "${client_options[@]}" "${tls_options[@]}" "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
     -Dlog.levels-file=/etc/trino/log.properties -Dlog.enable-console=true \
     -cp '/opt/trino/lib/*' io.trino.server.TrinoServer

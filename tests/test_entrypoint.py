@@ -92,7 +92,7 @@ class GuardTests(unittest.TestCase):
                 'http-server.authentication.jwt.principal-field': 'sub',
             }
 
-            def run(config, insecure='false', crypto='hybrid-pq', config_text=None):
+            def run(config, insecure='false', crypto='hybrid-pq', config_text=None, ingress='direct'):
                 path = etc / 'config.properties'
                 if path.exists():
                     path.chmod(0o640)
@@ -102,7 +102,70 @@ class GuardTests(unittest.TestCase):
                                if k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')}
                 environment['TRINO_UBI_ALLOW_INSECURE'] = insecure
                 environment['TRINO_CRYPTO_PROFILE'] = crypto
+                environment['TRINO_UBI_INGRESS'] = ingress
                 return subprocess.run(['bash', '-c', script], env=environment, capture_output=True, text=True)
+
+            node_path = etc / 'node.properties'
+            original_node = node_path.read_text()
+
+            def write_node(extra):
+                node_path.chmod(0o640)
+                base_node = original_node
+                if 'node.internal-address=' in extra:
+                    base_node = ''.join(line + '\n' for line in original_node.splitlines()
+                                        if not line.startswith('node.internal-address='))
+                node_path.write_text(base_node + extra)
+                node_path.chmod(0o440)
+
+            proxy = values | {
+                'http-server.http.enabled': 'true', 'http-server.https.port': '8444',
+                'discovery.uri': 'https://127.0.0.1:8444',
+                'http-server.process-forwarded': 'true',
+                'http-server.authentication.allow-insecure-over-http': 'false',
+            }
+            good_node = 'node.bind-ip=127.0.0.1\nnode.internal-address=127.0.0.1\n'
+            write_node(good_node)
+            for port in (None, '8081', '18081'):
+                config = proxy if port is None else proxy | {'http-server.http.port': port}
+                result = run(config, ingress='loopback-proxy')
+                self.assertEqual(result.returncode, 0, result.stderr)
+            for ingress in ('', 'proxy', 'LOOPBACK-PROXY'):
+                result = run(values, ingress=ingress)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('TRINO_UBI_INGRESS', result.stderr)
+            result = run(proxy, insecure='true', ingress='loopback-proxy')
+            self.assertNotEqual(result.returncode, 0)
+            for auth_type in ('', 'PASSWORD', 'JWT,PASSWORD', 'jwt', 'CERTIFICATE'):
+                result = run(proxy | {'http-server.authentication.type': auth_type}, ingress='loopback-proxy')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('requires exactly JWT', result.stderr)
+            for extra in ('', 'node.bind-ip=0.0.0.0\n', 'node.bind-ip=::\n',
+                          'node.bind-ip=localhost\n', 'node.bind-ip=127.0.0.2\n',
+                          'node.bind-ip=::1\n', good_node + 'node.ip=0.0.0.0\n'):
+                write_node(extra)
+                result = run(proxy, ingress='loopback-proxy')
+                self.assertNotEqual(result.returncode, 0, extra)
+            write_node(good_node)
+            for key, value in (
+                ('http-server.http.enabled', 'false'), ('http-server.https.enabled', 'false'),
+                ('http-server.https.port', '8443'), ('discovery.uri', 'https://other:8444'),
+                ('http-server.process-forwarded', 'false'),
+                ('http-server.authentication.allow-insecure-over-http', 'true'),
+                ('internal-communication.https.required', 'false'),
+                ('internal-communication.shared-secret', ''),
+                ('node.bind-ip', '0.0.0.0'),
+                ('http-server.http.port', '8443'), ('http-server.http.port', '8444'),
+                ('http-server.http.port', ''), ('http-server.http.port', '08081'), ('http-server.http.port', '80'),
+                ('http-server.http.port', '65536'), ('http-server.http.port', 'localhost'),
+            ):
+                result = run(proxy | {key: value}, ingress='loopback-proxy')
+                self.assertNotEqual(result.returncode, 0, (key, value))
+            for key in proxy:
+                if key in ('http-server.authentication.allow-insecure-over-http',):
+                    continue  # Omitted is the safe upstream/guard default.
+                result = run({k: v for k, v in proxy.items() if k != key}, ingress='loopback-proxy')
+                self.assertNotEqual(result.returncode, 0, key)
+            write_node('')
 
             for profile in ('PASSWORD', 'JWT'):
                 result = run(values | {'http-server.authentication.type': profile})
@@ -160,12 +223,16 @@ class GuardTests(unittest.TestCase):
             result = run(values)
             self.assertEqual(result.returncode, 0, result.stderr)
             for key in ('client.protocols', 'client.included-cipher', 'jdk.tls.namedGroups', 'client.provider'):
-                catalog.chmod(0o640)
-                catalog.write_text(f'connector.name=${{ENV:CONNECTOR}}\n{key}=${{ENV:TLS_OVERRIDE}}\n')
-                catalog.chmod(0o440)
-                result = run(values)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('TLS algorithm overrides', result.stderr)
+                for value in ('literal', '${ENV:TLS_OVERRIDE}', 'prefix-${ENV:TLS_OVERRIDE}-suffix'):
+                    with self.subTest(crypto_key=key, value=value):
+                        catalog.chmod(0o640)
+                        catalog.write_text(f'connector.name=tpch\n{key}={value}\n')
+                        catalog.chmod(0o440)
+                        result = run(values)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('TLS algorithm overrides', result.stderr)
+                        if '${ENV:' in value:
+                            self.assertIn('cannot use unresolved catalog ENV values', result.stderr)
             catalog.unlink()
             # Every strict reader still rejects ENV references, escapes,
             # continuations, control characters, duplicate and malformed keys.

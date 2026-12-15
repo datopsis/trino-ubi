@@ -4,6 +4,7 @@ Uses only Python's standard library and the runner's OpenSSL CLI. Never embeds
 keys/tokens in the image, prints them, or disables certificate verification.
 """
 import contextlib
+import ingress_runtime
 import os
 import tls_evidence
 import base64
@@ -186,6 +187,8 @@ def checks(r, temp):
         r.ready(name, base, context)
         accepted('mounted key')
         r.command('stop', '--time', '30', name)
+
+        ingress_runtime.checks(r, temp, settings, write, token, cfg)
 
         required = {
             'http-server.http.enabled': 'HTTPS enabled and HTTP disabled',
