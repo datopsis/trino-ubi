@@ -1,0 +1,9 @@
+flowchart LR
+    Client[SQL client with mandatory JWT] -->|Verified hybrid PQ TLS on 8443| Nginx[nginx-ubi hybrid-pq ingress]
+    subgraph Namespace[One trusted network namespace: single coordinator plus local worker]
+        Nginx -->|HTTP 127.0.0.1:8081 only; Authorization and overwritten forwarded headers| Trino[Trino JWT authentication and optional OPA]
+        Trino -->|Internal TLS 127.0.0.1:8444 plus shared secret| Trino
+    end
+    Outside[Other container on same network] -.->|Connection refused on HTTP port| Namespace
+    Trino -->|Unchanged outbound JSSE TLS policy| Authorities[JWKS / OPA / future catalog]
+    Residual[Java 25 outbound classical residual] -.-> Authorities
