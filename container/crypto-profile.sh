@@ -38,7 +38,14 @@ crypto_profile() {
         read_properties "$policy_file" component "$mode"
         for key in "${!component[@]}"; do
             case $key in
-                *cipher*|*protocol*|*namedGroups*|*provider*) fail "TLS algorithm overrides belong to TRINO_CRYPTO_PROFILE: $key" ;;
+                *cipher*|*protocol*|*namedGroups*|*provider*)
+                    # The guard cannot validate a value Trino resolves later.
+                    # Keep this fail-closed even if literal policies evolve.
+                    if [[ $mode == catalog && ${component[$key]} == *"\${ENV:"* ]]; then
+                        fail "TLS algorithm overrides cannot use unresolved catalog ENV values: $key"
+                    fi
+                    fail "TLS algorithm overrides belong to TRINO_CRYPTO_PROFILE: $key"
+                    ;;
             esac
         done
     done

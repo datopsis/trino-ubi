@@ -158,12 +158,16 @@ class GuardTests(unittest.TestCase):
             result = run(values)
             self.assertEqual(result.returncode, 0, result.stderr)
             for key in ('client.protocols', 'client.included-cipher', 'jdk.tls.namedGroups', 'client.provider'):
-                catalog.chmod(0o640)
-                catalog.write_text(f'connector.name=${{ENV:CONNECTOR}}\n{key}=${{ENV:TLS_OVERRIDE}}\n')
-                catalog.chmod(0o440)
-                result = run(values)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('TLS algorithm overrides', result.stderr)
+                for value in ('literal', '${ENV:TLS_OVERRIDE}', 'prefix-${ENV:TLS_OVERRIDE}-suffix'):
+                    with self.subTest(crypto_key=key, value=value):
+                        catalog.chmod(0o640)
+                        catalog.write_text(f'connector.name=tpch\n{key}={value}\n')
+                        catalog.chmod(0o440)
+                        result = run(values)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('TLS algorithm overrides', result.stderr)
+                        if '${ENV:' in value:
+                            self.assertIn('cannot use unresolved catalog ENV values', result.stderr)
             catalog.unlink()
             # Every strict reader still rejects ENV references, escapes,
             # continuations, control characters, duplicate and malformed keys.
