@@ -10,6 +10,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipIf(os.geteuid() == 0, 'guard tests require an unprivileged test runner')
 class GuardTests(unittest.TestCase):
+    def test_catalog_parser_preserves_env_values(self):
+        source = (ROOT / 'container/entrypoint.sh').read_text()
+        parser = source[source.index('read_properties() {'):source.index('read_properties /etc/trino/config.properties')]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'catalog.properties'
+            value = 'https://${ENV:HOST}:${ENV:PORT}/v1'
+            path.write_text(f'endpoint={value}\n')
+            path.chmod(0o440)
+            script = ('set -Eeuo pipefail\nfail() { echo "$*" >&2; exit 1; }\n' + parser +
+                      'declare -A parsed\nread_properties "$1" parsed "$2"\n'
+                      'printf "%s" "${parsed[endpoint]}"\n')
+            result = subprocess.run(['bash', '-c', script, 'parser', str(path), 'catalog'],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, value)
+            for contents, diagnostic in (
+                ('endpoint=${OTHER:HOST}\n', 'unsupported escape or interpolation'),
+                ('endpoint=${ENV:HOST\n', 'unsupported escape or interpolation'),
+                ('endpoint=one\nendpoint=${ENV:HOST}\n', 'duplicate property'),
+                ('endpoint\\u002eprotocols=${ENV:HOST}\n', 'invalid key=value'),
+            ):
+                with self.subTest(contents=contents):
+                    path.chmod(0o640)
+                    path.write_text(contents)
+                    path.chmod(0o440)
+                    result = subprocess.run(['bash', '-c', script, 'parser', str(path), 'catalog'],
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+
     def test_profiles_and_required_jwt_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -62,11 +92,11 @@ class GuardTests(unittest.TestCase):
                 'http-server.authentication.jwt.principal-field': 'sub',
             }
 
-            def run(config, insecure='false', crypto='hybrid-pq'):
+            def run(config, insecure='false', crypto='hybrid-pq', config_text=None):
                 path = etc / 'config.properties'
                 if path.exists():
                     path.chmod(0o640)
-                path.write_text(''.join(f'{k}={v}\n' for k, v in config.items()))
+                path.write_text(config_text if config_text is not None else ''.join(f'{k}={v}\n' for k, v in config.items()))
                 path.chmod(0o440)
                 environment = {k: v for k, v in os.environ.items()
                                if k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')}
@@ -122,6 +152,54 @@ class GuardTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('TLS algorithm overrides', result.stderr)
             native.unlink()
+            catalog = etc / 'catalog' / 'env.properties'
+            catalog.parent.mkdir()
+            catalog.write_text('connector.name=${ENV:CONNECTOR}\n'
+                               'endpoint=https://${ENV:HOST}:${ENV:PORT}/v1\n')
+            catalog.chmod(0o440)
+            result = run(values)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for key in ('client.protocols', 'client.included-cipher', 'jdk.tls.namedGroups', 'client.provider'):
+                catalog.chmod(0o640)
+                catalog.write_text(f'connector.name=${{ENV:CONNECTOR}}\n{key}=${{ENV:TLS_OVERRIDE}}\n')
+                catalog.chmod(0o440)
+                result = run(values)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('TLS algorithm overrides', result.stderr)
+            catalog.unlink()
+            # Every strict reader still rejects ENV references, escapes,
+            # continuations, control characters, duplicate and malformed keys.
+            for filename in ('config.properties', 'node.properties', 'password-authenticator.properties',
+                             'access-control.properties', 'client-keystore.properties'):
+                path = etc / filename
+                saved = path.read_text() if path.exists() else None
+                for contents, diagnostic in (
+                    ('test=${ENV:X}\n', 'unsupported escape or interpolation'),
+                    ('test=PASS\\u0057ORD\n', 'unsupported escape or interpolation'),
+                    ('test=line\\\ncontinued\n', 'unsupported escape or interpolation'),
+                    ('test=value\t\n', 'unsupported escape or interpolation'),
+                    ('test=one\ntest=two\n', 'duplicate property'),
+                    ('test:value\n', 'invalid key=value'),
+                ):
+                    with self.subTest(strict_file=filename, contents=contents):
+                        # Config is rewritten by run(); other files are mounted intact.
+                        if filename == 'config.properties':
+                            result = run(values, config_text=contents)
+                        else:
+                            if path.exists():
+                                path.chmod(0o640)
+                            path.write_text(contents)
+                            path.chmod(0o440)
+                            result = run(values | {'http-server.authentication.type': 'PASSWORD'})
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(diagnostic, result.stderr)
+                if filename != 'config.properties':
+                    path.chmod(0o640)
+                    if saved is None:
+                        path.unlink()
+                    else:
+                        path.write_text(saved)
+                        path.chmod(0o440)
             original = script
             script = script.replace(str(keytool), '/bin/false')
             result = run(values)

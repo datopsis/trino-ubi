@@ -11,10 +11,12 @@ heap=${TRINO_HEAP_SIZE:-1G}
 [[ $heap =~ ^[1-9][0-9]*[MG]$ ]] || fail 'TRINO_HEAP_SIZE must be an integer followed by M or G'
 
 # Deliberately restricted Java-properties syntax: no escapes, continuations,
-# interpolation or duplicate keys. This keeps guard and JVM interpretations equal.
+# interpolation or duplicate keys. Catalog values alone permit Trino ENV references.
+# This keeps guard and JVM interpretations equal for entrypoint-owned settings.
 declare -A config node auth
 read_properties() {
-    local file=$1 line key value
+    local file=$1 mode=${3:-strict} line key value checked_value
+    local env_reference='\$\{ENV:[^{}]+\}'
     local -n properties=$2
     [[ -s $file && -r $file ]] || fail "missing or unreadable configuration: $file"
     [[ ! -w $file ]] || fail "configuration must be read-only: $file"
@@ -22,7 +24,15 @@ read_properties() {
         [[ -z $line || $line == \#* ]] && continue
         [[ $line =~ ^([a-zA-Z0-9_.-]+)=(.*)$ ]] || fail "invalid key=value configuration: $file"
         key=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
-        [[ $value != *\\* && $value != *"\${"* && $value != *[[:cntrl:]]* ]] || fail "unsupported escape or interpolation: $file ($key)"
+        checked_value=$value
+        if [[ $mode == catalog ]]; then
+            # Trino resolves catalog ENV references. Inspect keys without
+            # expanding values or reading secrets into the guard environment.
+            while [[ $checked_value =~ $env_reference ]]; do
+                checked_value=${checked_value/"${BASH_REMATCH[0]}"/}
+            done
+        fi
+        [[ $value != *\\* && $checked_value != *"\${"* && $value != *[[:cntrl:]]* ]] || fail "unsupported escape or interpolation: $file ($key)"
         [[ ! -v properties[$key] ]] || fail "duplicate property: $file ($key)"
         # Nameref targets a declared associative array, not an arithmetic index.
         # shellcheck disable=SC2004

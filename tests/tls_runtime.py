@@ -401,6 +401,7 @@ class Rehearsal:
             ('must be true or false', {'extra': ['-e', 'TRINO_UBI_ALLOW_INSECURE=yes']}),
             ('unprivileged port', {'defect': append('http-server.http.port=443\n')}),
             ('duplicate property', {'defect': append('http-server.https.port=8443\n')}),
+            ('unsupported escape or interpolation', {'defect': append('test=${ENV:TRINO_TEST_VALUE}\n')}),
             ('unsupported escape', {'defect': append('test=bad\\escape\n')}),
             ('not-a-trino-property', {'defect': append('not-a-trino-property=true\n')}),
         ]
@@ -506,6 +507,16 @@ def opa_checks(rehearsal):
         worker.join(timeout=10)
 
 
+def catalog_env_check(rehearsal):
+    def configure(cfg, _material):
+        with (cfg / 'catalog/tpch.properties').open('a') as stream:
+            stream.write('tpch.splits-per-node=${ENV:TRINO_TEST_SPLITS}\n')
+    name = rehearsal.start(defect=configure, extra=['-e', 'TRINO_TEST_SPLITS=2'])
+    rt.ready(name, BASE, rehearsal.context)
+    assert rt.query(BASE, 'SELECT count(*) FROM tpch.tiny.nation', rehearsal.context) == [[25]]
+    record('catalog', 'ENV resolver', 'startup and TPCH SQL with environment-backed values')
+
+
 def main():
     os.umask(0o077)
     socket.getaddrinfo = resolve
@@ -533,6 +544,8 @@ def main():
         record('runtime', 'hardening', 'restricted runtime properties preserved')
         report['active_case'] = 'OPA authorization'
         opa_checks(rehearsal)
+        report['active_case'] = 'catalog ENV resolver'
+        catalog_env_check(rehearsal)
         report['active_case'] = 'startup guards'
         rehearsal.fail_closed()
         for edge in ('internal', 'self-worker', 'REST', 'S3', 'inbound'):
