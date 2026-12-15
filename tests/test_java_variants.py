@@ -66,9 +66,35 @@ class VariantTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 artifacts.validate_jre(jre, arch)
 
-    def test_unsupported_group_preflight_is_not_silently_ignored(self):
-        # The real guard is exercised in test_entrypoint; acquisition has no
-        # runtime architecture/group assertions substituted for native CI.
+    def test_selecting_pinned_variant_never_resolves_network(self):
         with patch.object(artifacts, 'get', side_effect=AssertionError('unexpected network')):
             for variant in artifacts.VARIANTS:
                 artifacts.selected_lock(variant)
+
+    def test_release_resolver_rejects_moving_ea_or_ambiguous_assets(self):
+        overlay = json.loads((ROOT / 'artifacts/java27.lock.json').read_text())
+        release = {'tag_name': artifacts.JAVA27_RELEASE, 'assets': []}
+        for entry in overlay['architectures'].values():
+            for item in (entry['jre'], entry['jre']['signature']):
+                release['assets'].append({'name': item['url'].rsplit('/', 1)[1],
+                                          'browser_download_url': item['url'], 'size': item['size'],
+                                          'digest': 'sha256:' + item['sha256']})
+        resolved = artifacts.resolve_java27(release)
+        for arch in artifacts.ARCHES:
+            self.assertEqual(resolved[arch]['jre'], overlay['architectures'][arch]['jre'])
+        for defect in ('latest', 'ea', 'draft', 'missing', 'duplicate', 'no-digest'):
+            broken = copy.deepcopy(release)
+            if defect == 'latest':
+                broken['tag_name'] = 'latest'
+            elif defect == 'ea':
+                broken['prerelease'] = True
+            elif defect == 'draft':
+                broken['draft'] = True
+            elif defect == 'missing':
+                broken['assets'].pop()
+            elif defect == 'duplicate':
+                broken['assets'].append(broken['assets'][0])
+            else:
+                broken['assets'][0]['digest'] = ''
+            with self.subTest(defect=defect), self.assertRaises(ValueError):
+                artifacts.resolve_java27(broken)

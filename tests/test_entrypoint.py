@@ -33,7 +33,11 @@ class GuardTests(unittest.TestCase):
             (root / 'java.security').write_text('jdk.tls.disabledAlgorithms=SSLv3, TLSv1, \\\n    TLSv1.1\n')
             script = script.replace('/usr/share/trino-ubi/java-variant', str(root / 'variant'))
             script = script.replace('/opt/java/conf/security/java.security', str(root / 'java.security'))
-            script = script.replace('/opt/java/bin/keytool', '/bin/true')
+            keytool = root / 'keytool'
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384 '
+                               'TLS_AES_128_GCM_SHA256 TLS_CHACHA20_POLY1305_SHA256\n')
+            keytool.chmod(0o500)
+            script = script.replace('/opt/java/bin/keytool', str(keytool))
             # Relocate only filesystem constants and replace Java with a harmless
             # executable. All property parsing and authentication guards run intact.
             script = script.replace('/etc/trino', str(etc)).replace('/var/lib/trino', str(root / 'data'))
@@ -110,12 +114,19 @@ class GuardTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('TLS algorithm overrides', result.stderr)
             original = script
-            script = script.replace('/bin/true "-J-Djava.security.properties=',
-                                    '/bin/false "-J-Djava.security.properties=')
+            script = script.replace(str(keytool), '/bin/false')
             result = run(values)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('group/provider unavailable', result.stderr)
             script = original
+            keytool.chmod(0o700)
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384\n')
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('cipher unavailable: TLS_AES_128_GCM_SHA256', result.stderr)
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384 '
+                               'TLS_AES_128_GCM_SHA256 TLS_CHACHA20_POLY1305_SHA256\n')
+            keytool.chmod(0o500)
 
             profile = etc / 'client-keystore.properties'
             for contents, diagnostic in (

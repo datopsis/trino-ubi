@@ -96,7 +96,10 @@ remain in place.
 
 Acceptance is per revision and architecture, never implied by this document.
 Consult the PR's native job logs and `runtime-*-<variant>` / `evidence-*-<variant>`
-artifacts for actual results. A failed gate leaves that variant unqualified.
+artifacts for actual results. Java 25 retains the original artifact names; only
+the Java 27 artifacts have a variant suffix. The existing deferred-fix tracker
+continues consuming the two Java 25 artifacts; Java 27 has the same blocking
+scanner gate and independently retained evidence. A failed gate leaves that variant unqualified.
 
 Not covered: live Rauthy, Iceberg draft #2/#10, REST/S3 catalogs not bundled here,
 multi-node coordinator/worker traffic, deployed OPA HTTPS, signature agility or

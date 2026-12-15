@@ -3,6 +3,7 @@
 The test-only Java probe is compiled by the runner, never shipped in the image.
 No Iceberg/catalog gateway integration is claimed by this main-branch image.
 """
+import shutil
 import os
 import tls_evidence
 import secrets
@@ -103,6 +104,13 @@ public class Client {
 '''.lstrip())
     subprocess.run(['javac', '--release', '17', str(material / 'Client.java')], check=True)
     (material / 'probe').write_bytes(b'HTTP/1.0 200 OK\r\nContent-Length: 8\r\n\r\nverified')
+    # Keep runner-owned server fixtures separate from UID-10001 client mounts.
+    # The OpenSSL probe server runs without sudo and reads no client secret.
+    probe_material = material / 'openssl-probe'
+    probe_material.mkdir(mode=0o700)
+    for source in (cert, key, ca, material / 'probe'):
+        shutil.copyfile(source, probe_material / source.name)
+        (probe_material / source.name).chmod(0o400)
     for file in material.iterdir():
         if file.is_file() and not file.is_symlink():
             file.chmod(0o400)
@@ -150,19 +158,21 @@ public class Client {
                   "printf '%s' '-Djavax.net.ssl.trustStorePassword='; cat /mtls/simple-password; printf '\\n'; } > " + trust_args)
         url = f'https://host.docker.internal:{server.server_port}/'
         tls_args = [arg for arg in argv if arg.startswith(('-Djdk.tls.', '-Djava.security.properties='))]
-        assert len(tls_args) == 7, tls_args
+        assert len(tls_args) == 6, tls_args
         probe = ['exec', name, '/opt/java/bin/java', *tls_args, '@' + trust_args]
         failed = r.command(*probe, '-cp', '/mtls', 'Client', url, check=False)
         assert failed.returncode != 0 and not identities, 'mTLS admitted a client without a certificate'
         r.command(*probe, '@' + argument_file, '-cp', '/mtls', 'Client', url)
         assert 'isolated-connector' in str(identities), identities
-        with tls_evidence.jwks_server(material, cert, key, ca=ca) as outbound:
+        with tls_evidence.jwks_server(probe_material, probe_material / cert.name, probe_material / key.name,
+                                      ca=probe_material / ca.name) as outbound:
             probe_url = f'https://host.docker.internal:{outbound.port}/probe'
             r.command(*probe, '@' + argument_file, '-cp', '/mtls', 'Client', probe_url)
         hybrid = os.environ.get('JAVA_VARIANT', 'java25') == 'java27-qualification'
         tls_evidence.assert_evidence(outbound, 'X25519MLKEM768' if hybrid else 'X25519',
                                      'Java-default-JSSE-mTLS-probe')
-        with tls_evidence.jwks_server(material, cert, key, ca=ca, protocol='-tls1_2') as legacy:
+        with tls_evidence.jwks_server(probe_material, probe_material / cert.name, probe_material / key.name,
+                                      ca=probe_material / ca.name, protocol='-tls1_2') as legacy:
             failed = r.command(*probe, '@' + argument_file, '-cp', '/mtls', 'Client',
                                f'https://host.docker.internal:{legacy.port}/probe', check=False)
             assert failed.returncode != 0, 'Java outbound admitted TLS 1.2'

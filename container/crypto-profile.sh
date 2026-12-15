@@ -2,7 +2,7 @@
 # Sourced by the guarded entrypoint. This is the single TLS policy registry.
 # cnsa2 is reserved and deliberately unavailable until end-to-end qualification.
 crypto_profile() {
-    local variant group line disabled='' collecting=false
+    local variant group suite info line disabled='' collecting=false
     variant=$(cat /usr/share/trino-ubi/java-variant) || fail 'missing Java variant identity'
     case $variant in java25|java27-qualification) ;; *) fail 'unknown Java variant identity' ;; esac
     crypto=${TRINO_CRYPTO_PROFILE-hybrid-pq}
@@ -56,12 +56,20 @@ crypto_profile() {
                  "-Djdk.tls.server.cipherSuites=$suites")
     # JSSE ignores individual unavailable groups in a list. Test each group alone
     # so an unavailable provider/group aborts before Trino opens a listener.
-    local -a selected_groups
+    local -a selected_groups selected_suites
     IFS=, read -r -a selected_groups <<< "$groups"
     for group in "${selected_groups[@]}"; do
         /opt/java/bin/keytool "-J-Djava.security.properties=$crypto_dir/security.properties" \
             "-J-Djdk.tls.namedGroups=$group" "-J-Djdk.tls.client.protocols=$protocols" \
             "-J-Djdk.tls.client.cipherSuites=$suites" -showinfo -tls > /dev/null 2>&1 || fail "JSSE group/provider unavailable: $group"
+    done
+    IFS=, read -r -a selected_suites <<< "$suites"
+    for suite in "${selected_suites[@]}"; do
+        info=$(/opt/java/bin/keytool "-J-Djava.security.properties=$crypto_dir/security.properties" \
+            "-J-Djdk.tls.namedGroups=$groups" "-J-Djdk.tls.client.protocols=$protocols" \
+            "-J-Djdk.tls.client.cipherSuites=$suite" -showinfo -tls 2>/dev/null) || fail "JSSE cipher unavailable: $suite"
+        [[ $'\n'$info$'\n' == *$'\n'"$suite"$'\n'* ]] || fail "JSSE cipher unavailable: $suite"
+        [[ $'\n'$info$'\n' == *$'\n'"$protocols"$'\n'* ]] || fail 'JSSE protocol unavailable'
     done
     printf 'crypto_profile=%s version=1 java_variant=%s provider=SunJSSE protocols=%s groups=%s suites=%s\n' \
         "$crypto" "$variant" "$protocols" "$groups" "$suites" >&2

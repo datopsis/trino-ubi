@@ -357,6 +357,37 @@ def github(path):
     return json.loads(subprocess.check_output(['gh', 'api', path]))
 
 
+def resolve_java27(release):
+    if release['tag_name'] != JAVA27_RELEASE or release.get('prerelease') or release.get('draft'):
+        raise ValueError('exact qualified GA Java 27 release required')
+    result = {}
+    for arch, (_, machine) in ARCHES.items():
+        filename = f'OpenJDK27U-jre_{machine}_linux_hotspot_{JAVA27_RELEASE[4:].replace("+", "_")}.tar.gz'
+        jre = release_asset(release, filename)
+        jre.update(version=JAVA27_RELEASE, signer=ADOPTIUM, signature=release_asset(release, filename + '.sig'))
+        validate_jre(jre, arch)
+        result[arch] = {'jre': jre, 'bundle_sha256': '0' * 64}
+    return result
+
+
+def refresh_java27(path, output):
+    raw = path.read_bytes()
+    lock = json.loads(raw)
+    validate(lock)
+    release = github('repos/adoptium/temurin27-binaries/releases/tags/' + JAVA27_RELEASE.replace('+', '%2B'))
+    entries = resolve_java27(release)
+    for arch in ARCHES:
+        lock['architectures'][arch].update(entries[arch])
+    for arch in ARCHES:
+        with tempfile.TemporaryDirectory() as temp:
+            entries[arch]['bundle_sha256'] = acquire(lock, arch, Path(temp) / 'bundle', candidate=True)
+    overlay = {'schema': 1, 'base_lock_sha256': digest(raw), 'release': JAVA27_RELEASE,
+               'architectures': entries}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(overlay, indent=2) + '\n')
+    print(f'Java 27 candidate written to {output}; default Java 25 lock unchanged.')
+
+
 def refresh(version, output):
     release = github(f'repos/trinodb/trino/releases/tags/{version}')
     java = github('repos/adoptium/temurin25-binaries/releases/latest')
@@ -398,7 +429,11 @@ def main():
     parser.add_argument('--version')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    if args.command == 'refresh':
+    if args.command == 'refresh' and args.java_variant == 'java27-qualification':
+        if args.version:
+            parser.error('--version is only supported for the default Trino refresh')
+        refresh_java27(args.lock, args.output or ROOT / 'candidates/java27.lock.json')
+    elif args.command == 'refresh':
         refresh(args.version or json.loads(args.lock.read_text())['trino']['version'], args.output or ROOT / 'candidates/trino.lock.json')
     else:
         lock = selected_lock(args.java_variant, args.lock)

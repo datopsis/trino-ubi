@@ -103,3 +103,13 @@ reviewed and committed; no local artifact acquisition is needed.
 only by CI probes. `scripts/tls_tools.py` checks their size/SHA-256, Red Hat
 signatures and NEVRAs before extracting a private CLI. It changes no host
 libraries or runtime image. Downloads reuse the bounded retry implementation.
+
+To propose only a Java 27 overlay in the CI acquisition environment:
+
+```sh
+python3 scripts/artifacts.py refresh --java-variant java27-qualification
+```
+
+This resolves only the exact approved GA release, verifies signatures and both
+extracted bundles, and writes `candidates/java27.lock.json`. It does not update
+Java 25, Trino, RPMs or bases. Normal builds never resolve releases.
