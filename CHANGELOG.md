@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add an opt-in, upstream-unsupported Temurin Java 27 qualification variant with
+  a strict signed-artifact overlay; preserve Java 25 pins and required jobs.
+- Add validated named TLS profiles, TLS 1.3 for both JSSE directions, explicit
+  Java 25 classical residuals and startup policy logs. Reserve unavailable cnsa2.
+- Extend native CI for both variants with actual ServerHello group/protocol
+  evidence on Trino HTTPS, real Java HTTPS JWKS and a Java mTLS outbound probe;
+  retain runtime/identity tests and identical blocking vulnerability gates.
+- Document qualification limits, the outside TLS 1.2 listener gap and integration
+  diagram follow-up. No default switch or full-stack PQ qualification is claimed.
+
+- Pin inherited glibc, glibc-common, glibc-minimal-langpack and libgcc updates
+  alongside libstdc++/zlib for both architectures, with verified RPM signatures,
+  hashes and exact NEVRAs. Reject unknown, missing, duplicate or inconsistent
+  RPM lock entries; preserve the existing vulnerability gates.
+- Update signed Temurin JRE inputs from 25.0.5+8 to 25.0.5.1+2 on both
+  architectures. The patch addresses CVE-2026-114938 on x64 and corrects
+  distrusted CA root handling in the default truststore.
+
 - Add a guarded JWT bearer authentication profile for issuer-provided tokens:
   require HTTPS-only access, protected key material or HTTPS JWKS, explicit
   issuer, audience and principal, and retain internal TLS/shared-secret guards.

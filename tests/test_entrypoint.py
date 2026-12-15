@@ -27,6 +27,17 @@ class GuardTests(unittest.TestCase):
             for name in ('node.properties', 'password-authenticator.properties'):
                 (etc / name).chmod(0o440)
             script = (ROOT / 'container/entrypoint.sh').read_text()
+            script = script.replace('source /usr/local/lib/trino/crypto-profile.sh',
+                                    (ROOT / 'container/crypto-profile.sh').read_text())
+            (root / 'variant').write_text('java25\n')
+            (root / 'java.security').write_text('jdk.tls.disabledAlgorithms=SSLv3, TLSv1, \\\n    TLSv1.1\n')
+            script = script.replace('/usr/share/trino-ubi/java-variant', str(root / 'variant'))
+            script = script.replace('/opt/java/conf/security/java.security', str(root / 'java.security'))
+            keytool = root / 'keytool'
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384 '
+                               'TLS_AES_128_GCM_SHA256 TLS_CHACHA20_POLY1305_SHA256\n')
+            keytool.chmod(0o500)
+            script = script.replace('/opt/java/bin/keytool', str(keytool))
             # Relocate only filesystem constants and replace Java with a harmless
             # executable. All property parsing and authentication guards run intact.
             script = script.replace('/etc/trino', str(etc)).replace('/var/lib/trino', str(root / 'data'))
@@ -51,7 +62,7 @@ class GuardTests(unittest.TestCase):
                 'http-server.authentication.jwt.principal-field': 'sub',
             }
 
-            def run(config, insecure='false'):
+            def run(config, insecure='false', crypto='hybrid-pq'):
                 path = etc / 'config.properties'
                 if path.exists():
                     path.chmod(0o640)
@@ -60,6 +71,7 @@ class GuardTests(unittest.TestCase):
                 environment = {k: v for k, v in os.environ.items()
                                if k not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')}
                 environment['TRINO_UBI_ALLOW_INSECURE'] = insecure
+                environment['TRINO_CRYPTO_PROFILE'] = crypto
                 return subprocess.run(['bash', '-c', script], env=environment, capture_output=True, text=True)
 
             for profile in ('PASSWORD', 'JWT'):
@@ -83,6 +95,47 @@ class GuardTests(unittest.TestCase):
                 result = run(values | {'http-server.authentication.type': profile}, 'true')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('mixed authentication', result.stderr)
+
+            for crypto in ('hybrid-pq', 'classical-compat'):
+                for variant in ('java25', 'java27-qualification'):
+                    (root / 'variant').write_text(variant + '\n')
+                    result = run(values, crypto=crypto)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('protocols=TLSv1.3', result.stderr)
+                    self.assertEqual('groups=X25519MLKEM768,' in result.stderr,
+                                     variant == 'java27-qualification' and crypto == 'hybrid-pq')
+            (root / 'variant').write_text('java25\n')
+            for crypto in ('', 'auto', 'cnsa2', 'HYBRID-PQ', 'hybrid-pq,classical-compat'):
+                result = run(values, crypto=crypto)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown or unavailable', result.stderr)
+            for key, value in (('jdk.tls.namedGroups', 'weak'),
+                               ('http-server.https.included-cipher', 'TLS_RSA_WITH_3DES_EDE_CBC_SHA'),
+                               ('jwk.http-client.protocols', 'TLSv1.2')):
+                result = run(values | {key: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('TLS algorithm overrides', result.stderr)
+            native = etc / 'access-control.properties'
+            native.write_text('access-control.name=opa\nopa.http-client.https.included-cipher=unknown\n')
+            native.chmod(0o440)
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('TLS algorithm overrides', result.stderr)
+            native.unlink()
+            original = script
+            script = script.replace(str(keytool), '/bin/false')
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('group/provider unavailable', result.stderr)
+            script = original
+            keytool.chmod(0o700)
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384\n')
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('cipher unavailable: TLS_AES_128_GCM_SHA256', result.stderr)
+            keytool.write_text('#!/bin/sh\nprintf "%s\\n" TLSv1.3 TLS_AES_256_GCM_SHA384 '
+                               'TLS_AES_128_GCM_SHA256 TLS_CHACHA20_POLY1305_SHA256\n')
+            keytool.chmod(0o500)
 
             profile = etc / 'client-keystore.properties'
             for contents, diagnostic in (

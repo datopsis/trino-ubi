@@ -23,12 +23,23 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y rpm gnupg
-      - name: Resolve latest UBI 9.8, JRE 25 and RPM candidates for both architectures
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Recompute merged bundle manifests from exact pinned inputs
         run: |
-          python3 scripts/artifacts.py refresh
-          diff -u artifacts/trino.lock.json candidates/trino.lock.json > candidates/lock.diff || test "$?" = 1
+          python3 - <<'PYCODE'
+          import json, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from artifacts import ARCHES, VARIANTS, acquire, selected_lock
+          result = {}
+          for variant in VARIANTS:
+              lock = selected_lock(variant)
+              result[variant] = {}
+              for arch in ARCHES:
+                  with tempfile.TemporaryDirectory() as temp:
+                      result[variant][arch] = acquire(lock, arch, Path(temp) / 'bundle', candidate=True)
+          Path('candidates').mkdir(exist_ok=True)
+          Path('candidates/bundle-hashes.json').write_text(json.dumps(result, indent=2) + '\n')
+          PYCODE
       - name: Retain candidates for owner review (no commit or PR)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
