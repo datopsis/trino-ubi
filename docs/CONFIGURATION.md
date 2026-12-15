@@ -101,7 +101,7 @@ Only one authenticator is supported. Although upstream supports combinations,
 `JWT,PASSWORD` and other lists are refused: fallback could admit identities outside
 the required issuer/audience boundary and needs its own policy and qualification.
 JWT guards apply even if `TRINO_UBI_ALLOW_INSECURE=true`; that flag cannot relax
-this profile. Plaintext HTTP must be explicitly off, HTTPS on at 8443, internal
+this profile. In the default direct mode, plaintext HTTP must be explicitly off, HTTPS on at 8443, internal
 HTTPS and HTTPS discovery enabled, and the shared secret and TLS material present.
 Each missing required setting fails startup with a diagnostic naming the guard.
 
@@ -113,6 +113,88 @@ every required setting and reject insecure and mixed configurations, including
 attempted insecure opt-out. This is stub-based qualification, not evidence of a
 live Rauthy deployment or lakehouse T13 completion. See the
 [Trino 484 JWT contract](https://github.com/trinodb/trino/blob/484/docs/src/main/sphinx/security/jwt.md).
+
+## Guarded loopback ingress proxy (PQ Step 1)
+
+Default `TRINO_UBI_INGRESS=direct` retains direct HTTPS 8443 with HTTP off.
+Explicitly select `TRINO_UBI_INGRESS=loopback-proxy` to place nginx-ubi in front
+of Trino. Java 25 JSSE cannot negotiate the required hybrid PQ groups, so
+nginx-ubi terminates inbound TLS using its `hybrid-pq` profile. See the owner
+PQ plan, lakehouse-integration `docs/PQ-PLAN.md` §5, and
+[nginx-ubi's pinned Trino profile](https://github.com/datopsis/nginx-ubi/blob/8fb4e87/examples/profiles/trino/nginx.conf).
+This transport mode does not change `TRINO_CRYPTO_PROFILE`, outbound JWKS,
+catalog TLS or the optional JVM-wide mTLS identity. Java 25 outbound TLS remains
+a declared classical residual; nginx ingress does not solve it.
+
+Use the JWT settings and protected mounts above. In `node.properties`, require:
+
+```properties
+node.bind-ip=127.0.0.1
+node.internal-address=127.0.0.1
+```
+
+In `config.properties`, replace the direct transport settings with:
+
+```properties
+http-server.http.enabled=true
+http-server.http.port=8081
+http-server.https.enabled=true
+http-server.https.port=8444
+http-server.process-forwarded=true
+http-server.authentication.allow-insecure-over-http=false
+internal-communication.https.required=true
+discovery.uri=https://127.0.0.1:8444
+```
+
+Keep `internal-communication.shared-secret`, `http-server.https.keystore.path`
+and internal TLS trust/identity configured as before. The internal certificate
+must cover `127.0.0.1`; provision its trusted CA for internal clients. HTTP port
+is configurable through `http-server.http.port` (1024–65535, canonical decimal,
+except 8443/8444). If absent, the launcher supplies 8081 as a JVM configuration
+property. Update nginx's upstream when changing it. No ingress environment
+variable contains a secret. The insecure test opt-out is forbidden in this mode.
+Only exactly JWT is supported; PASSWORD, mixed lists and absent auth fail closed.
+
+**Do not enable `allow-insecure-over-http`.** In
+[Trino 484 AuthenticationFilter](https://github.com/trinodb/trino/blob/484/core/trino-main/src/main/java/io/trino/server/security/AuthenticationFilter.java),
+true selects `InsecureAuthenticator` for an unforwarded HTTP request rather than
+JWT. False rejects that request with 403. With `process-forwarded=true` and
+nginx's `X-Forwarded-Proto: https`, the secure request path requires JWT;
+missing and invalid tokens return 401. The launcher rejects true in every
+protected mode. This intentionally differs from recipes that enable insecure
+HTTP authentication behind a proxy.
+
+[Trino 484 pins Airlift 451](https://github.com/trinodb/trino/blob/484/pom.xml).
+Its [HTTP server](https://github.com/airlift/airlift/blob/451/http-server/src/main/java/io/airlift/http/server/HttpServer.java)
+uses `node.bind-ip` for **both** connectors. The launcher therefore requires the
+literal IPv4 loopback bind and internal address, rejects legacy `node.ip` and
+conflicting `node.*` config entries, and retains HTTPS on loopback 8444 for
+internal coordinator/worker traffic and discovery, with the shared secret.
+nginx owns external 8443. This mode is single-node only; it cannot serve remote
+workers, and does not qualify multi-node operation.
+
+Run nginx and Trino in **one network namespace**, for example a pod or a sidecar
+using `--network=container:<trino-container>`. Publish only nginx TLS 8443;
+never publish the upstream HTTP port, use host networking, or bridge plaintext
+between separate namespaces. Use the existing restricted runtime options for
+both containers. The pinned nginx profile forwards Authorization and overwrites
+X-Forwarded-For/Proto/Host/Port, and removes `Forwarded`. Restrict access to the
+namespace: every co-resident process can reach loopback and is trusted, not
+just nginx. Loopback prevents outside containers from reaching Trino or injecting
+forwarded headers; it does not isolate processes inside the namespace.
+
+All four existing native CI jobs (amd64/arm64, Java 25/27) exercise the real
+Trino JVM at default and custom HTTP ports: kernel socket addresses must be
+127.0.0.1 for HTTP and HTTPS; a peer container on the same network must get
+connection refused. A same-namespace test client supplies nginx-equivalent
+forwarded headers and checks authenticated SQL, one active internal TLS node,
+missing/bad token 401, unforwarded HTTP 403, and forwarded result URLs. Unit
+tests cover fail-closed startup mutations. This is a header/namespace contract
+test, not an end-to-end nginx-ubi deployment or a new PQ handshake claim.
+See the [ingress trust boundary](diagrams/ingress-proxy.mmd).
+The matching lakehouse-integration `docs/diagrams/pq-target.*` update is an
+explicit coordinator follow-up; this repository cannot update that other repo
+in the same PR.
 
 ## Opt-in OPA authorization
 
