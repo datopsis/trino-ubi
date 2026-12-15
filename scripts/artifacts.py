@@ -12,14 +12,62 @@ import zipfile
 from pathlib import Path
 
 from downloads import get
-from ubi_repos import RPM_ARCH, load_packages
+from ubi_repos import RPM_ARCH, load_packages, repositories
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'artifacts/trino.lock.json'
 ARCHES = {'amd64': ('x86_64', 'x64'), 'arm64': ('aarch64', 'aarch64')}
+RUNTIME_RPMS = ('glibc', 'glibc-common', 'glibc-minimal-langpack', 'libgcc', 'libstdc++', 'zlib')
 ADOPTIUM = '3B04D753C9050D9A5D343F39843C48A565F8F04B'
 REDHAT = ['567E347AD0044ADE55BA8A5F199E2F91FD431D51',
           '7E4624258C406535D56D6F135054E4A45A6340B3']
+
+
+VARIANTS = ('java25', 'java27-qualification')
+JAVA27_RELEASE = 'jdk-27.0.1.1+4'
+
+
+def selected_lock(variant='java25', path=LOCK):
+    if variant not in VARIANTS:
+        raise ValueError('unknown Java variant')
+    raw = path.read_bytes()
+    lock = json.loads(raw)
+    if variant == 'java27-qualification':
+        overlay = json.loads((path.parent / 'java27.lock.json').read_text())
+        if (set(overlay) != {'schema', 'base_lock_sha256', 'release', 'architectures'}
+                or overlay['schema'] != 1 or overlay['base_lock_sha256'] != digest(raw)
+                or overlay['release'] != JAVA27_RELEASE
+                or set(overlay['architectures']) != set(ARCHES)):
+            raise ValueError('Java 27 overlay must bind the exact default lock and release')
+        for arch in ARCHES:
+            entry = overlay['architectures'][arch]
+            if set(entry) != {'jre', 'bundle_sha256'} or entry['jre']['version'] != JAVA27_RELEASE:
+                raise ValueError('invalid Java 27 architecture overlay')
+            lock['architectures'][arch].update(entry)
+    validate(lock)
+    return lock
+
+
+def validate_jre(jre, arch):
+    # Exact GA release + architecture + official repository. Never latest/EA at build time.
+    match = re.fullmatch(r'jdk-(25|27)\.(\d+)\.(\d+)(?:\.(\d+))?\+(\d+)', jre['version'])
+    if not match:
+        raise ValueError('exact supported GA JRE version required')
+    major = match[1]
+    if major == '27' and jre['version'] != JAVA27_RELEASE:
+        raise ValueError('unqualified Java 27 release')
+    version = jre['version'][4:].replace('+', '_')
+    tag = jre['version'].replace('+', '%2B')
+    name = f'OpenJDK{major}U-jre_{ARCHES[arch][1]}_linux_hotspot_{version}.tar.gz'
+    expected = f'https://github.com/adoptium/temurin{major}-binaries/releases/download/{tag}/{name}'
+    if (set(jre) != {'url', 'sha256', 'size', 'version', 'signature', 'signer'}
+            or jre['url'] != expected or jre['signature']['url'] != expected + '.sig'
+            or jre['signer'] != ADOPTIUM):
+        raise ValueError('unexpected JRE release, architecture or publisher')
+    for item in (jre, jre['signature']):
+        if (type(item['size']) is not int or item['size'] <= 0
+                or not re.fullmatch('[a-f0-9]{64}', item['sha256'])):
+            raise ValueError('JRE hash and size required')
 
 
 def digest(data):
@@ -231,13 +279,27 @@ def validate(lock):
                 walk(item)
     walk(lock)
     for arch, item in lock['architectures'].items():
-        if item['jre']['signer'] != ADOPTIUM:
-            raise ValueError('unexpected JRE publisher identity')
-        if {p['name'] for p in item['rpms']} != {'libstdc++', 'zlib'}:
+        validate_jre(item['jre'], arch)
+        if (len(item['rpms']) != len(RUNTIME_RPMS)
+                or {p['name'] for p in item['rpms']} != set(RUNTIME_RPMS)):
             raise ValueError('unexpected runtime RPM set')
         for rpm in item['rpms']:
             if rpm['architecture'] != ARCHES[arch][0]:
                 raise ValueError('wrong RPM architecture')
+            name, machine = rpm['name'], rpm['architecture']
+            match = re.fullmatch(rf'{re.escape(name)}-([0-9]+):([A-Za-z0-9.+~^_]+)-([A-Za-z0-9.+~^_]+)\.{machine}',
+                                 rpm['nevra'])
+            if not match:
+                raise ValueError('exact RPM NEVRA required')
+            _, version, release = match.groups()
+            filename = f'{name}-{version}-{release}.{machine}.rpm'
+            if (rpm['filename'] != filename
+                    or rpm['url'] != repositories(arch)['baseos'] + f'Packages/{name[0]}/{filename}'):
+                raise ValueError('RPM location differs from pinned NEVRA')
+            if (not re.fullmatch('[a-f0-9]{64}', rpm['sha256'])
+                    or type(rpm['size']) is not int or rpm['size'] <= 0
+                    or not rpm['source_rpm'].endswith(f'-{version}-{release}.src.rpm')):
+                raise ValueError('RPM hash, size and source version required')
 
 
 def base(name):
@@ -271,7 +333,7 @@ def resolve_rpms(architecture):
     arch = next(a for a, rpm_arch in RPM_ARCH.items() if rpm_arch == architecture)
     packages = load_packages(arch)
     result = []
-    for name in ('libstdc++', 'zlib'):
+    for name in RUNTIME_RPMS:
         matches = [p for p in packages if p['name'] == name and p['architecture'] == architecture]
         if len(matches) != 1:
             raise ValueError(f'expected one current RPM for {name}; review repository metadata')
@@ -294,6 +356,37 @@ def release_asset(release, name):
 def github(path):
     # Refresh only: gh uses the caller's read-only token, never in an artifact.
     return json.loads(subprocess.check_output(['gh', 'api', path]))
+
+
+def resolve_java27(release):
+    if release['tag_name'] != JAVA27_RELEASE or release.get('prerelease') or release.get('draft'):
+        raise ValueError('exact qualified GA Java 27 release required')
+    result = {}
+    for arch, (_, machine) in ARCHES.items():
+        filename = f'OpenJDK27U-jre_{machine}_linux_hotspot_{JAVA27_RELEASE[4:].replace("+", "_")}.tar.gz'
+        jre = release_asset(release, filename)
+        jre.update(version=JAVA27_RELEASE, signer=ADOPTIUM, signature=release_asset(release, filename + '.sig'))
+        validate_jre(jre, arch)
+        result[arch] = {'jre': jre, 'bundle_sha256': '0' * 64}
+    return result
+
+
+def refresh_java27(path, output):
+    raw = path.read_bytes()
+    lock = json.loads(raw)
+    validate(lock)
+    release = github('repos/adoptium/temurin27-binaries/releases/tags/' + JAVA27_RELEASE.replace('+', '%2B'))
+    entries = resolve_java27(release)
+    for arch in ARCHES:
+        lock['architectures'][arch].update(entries[arch])
+    for arch in ARCHES:
+        with tempfile.TemporaryDirectory() as temp:
+            entries[arch]['bundle_sha256'] = acquire(lock, arch, Path(temp) / 'bundle', candidate=True)
+    overlay = {'schema': 1, 'base_lock_sha256': digest(raw), 'release': JAVA27_RELEASE,
+               'architectures': entries}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(overlay, indent=2) + '\n')
+    print(f'Java 27 candidate written to {output}; default Java 25 lock unchanged.')
 
 
 def refresh(version, output):
@@ -334,13 +427,18 @@ def main():
     parser.add_argument('command', choices=['validate', 'fetch', 'refresh'])
     parser.add_argument('--lock', type=Path, default=LOCK)
     parser.add_argument('--arch', choices=ARCHES)
+    parser.add_argument('--java-variant', choices=VARIANTS, default='java25')
     parser.add_argument('--version')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    if args.command == 'refresh':
+    if args.command == 'refresh' and args.java_variant == 'java27-qualification':
+        if args.version:
+            parser.error('--version is only supported for the default Trino refresh')
+        refresh_java27(args.lock, args.output or ROOT / 'candidates/java27.lock.json')
+    elif args.command == 'refresh':
         refresh(args.version or json.loads(args.lock.read_text())['trino']['version'], args.output or ROOT / 'candidates/trino.lock.json')
     else:
-        lock = json.loads(args.lock.read_text())
+        lock = selected_lock(args.java_variant, args.lock)
         validate(lock)
         verify_keys(lock)
         if args.command == 'fetch':

@@ -108,18 +108,58 @@
   "architectures": {
     "amd64": {
       "jre": {
-        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_linux_hotspot_25.0.5_8.tar.gz",
-        "sha256": "6fac98f0c8202efc3135a9e9e42aa61963ec42d1c5cbb40caf231e7b14a24ef6",
-        "size": 61736206,
-        "version": "jdk-25.0.5+8",
+        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz",
+        "sha256": "2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf",
+        "size": 61751939,
+        "version": "jdk-25.0.5.1+2",
         "signature": {
-          "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_linux_hotspot_25.0.5_8.tar.gz.sig",
-          "sha256": "5a05cd892795b092c45bc89d672529cc0d22b5890c7f680b09aa9693f5b1a8b0",
+          "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz.sig",
+          "sha256": "c7ef124caa62c776fe9b6485bb5706a9cbdae2b86452f1884bc8d849400e2b74",
           "size": 310
         },
         "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
       },
       "rpms": [
+        {
+          "name": "glibc",
+          "architecture": "x86_64",
+          "nevra": "glibc-0:2.34-290.el9_9.2.x86_64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/x86_64/baseos/os/Packages/g/glibc-2.34-290.el9_9.2.x86_64.rpm",
+          "filename": "glibc-2.34-290.el9_9.2.x86_64.rpm",
+          "sha256": "ec14a172d9d50cb84956a4771b97693a6533d4ba5121287a8384fc121dd15b7e",
+          "size": 2084959,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "glibc-common",
+          "architecture": "x86_64",
+          "nevra": "glibc-common-0:2.34-290.el9_9.2.x86_64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/x86_64/baseos/os/Packages/g/glibc-common-2.34-290.el9_9.2.x86_64.rpm",
+          "filename": "glibc-common-2.34-290.el9_9.2.x86_64.rpm",
+          "sha256": "98e2a11467d4e461f70813b501d6a302cd75a8393f7e74c05b31fd6d760fdc54",
+          "size": 321438,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "glibc-minimal-langpack",
+          "architecture": "x86_64",
+          "nevra": "glibc-minimal-langpack-0:2.34-290.el9_9.2.x86_64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.34-290.el9_9.2.x86_64.rpm",
+          "filename": "glibc-minimal-langpack-2.34-290.el9_9.2.x86_64.rpm",
+          "sha256": "d326da350a3b63f2061ce9a1fc1c00b12842f1d0cc23f989ba08ae51772450dd",
+          "size": 30441,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "libgcc",
+          "architecture": "x86_64",
+          "nevra": "libgcc-0:11.5.0-17.el9_9.x86_64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/x86_64/baseos/os/Packages/l/libgcc-11.5.0-17.el9_9.x86_64.rpm",
+          "filename": "libgcc-11.5.0-17.el9_9.x86_64.rpm",
+          "sha256": "079238256f7c5cdc96d4554e499b7a70067ce67162fc102527791e6109000337",
+          "size": 90062,
+          "source_rpm": "gcc-11.5.0-17.el9_9.src.rpm"
+        },
         {
           "name": "libstdc++",
           "architecture": "x86_64",
@@ -141,22 +181,62 @@
           "source_rpm": "zlib-1.2.11-40.el9.src.rpm"
         }
       ],
-      "bundle_sha256": "a94ad4c6fba8dcc8332338c96c490c7678633fa7d78bfaa43e8c59586f7c9501"
+      "bundle_sha256": "318240be02761ebfbe53c2d125f81bbdd8bd64d55d4b5897ab93992fc7106891"
     },
     "arm64": {
       "jre": {
-        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5_8.tar.gz",
-        "sha256": "963931723891302ebb2687178532c3d793d71e2577cd058061c7efb396140a86",
-        "size": 60517419,
-        "version": "jdk-25.0.5+8",
+        "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
+        "sha256": "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b",
+        "size": 60526698,
+        "version": "jdk-25.0.5.1+2",
         "signature": {
-          "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5_8.tar.gz.sig",
-          "sha256": "a2b622405db790527ee012717647db7dd06c5c2cd70e387b055067ccd3f6cc73",
+          "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz.sig",
+          "sha256": "d52deaebb19b088c74a52d146e053d7ca9db0587dda02cca8382a8d8ccddd4e6",
           "size": 310
         },
         "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
       },
       "rpms": [
+        {
+          "name": "glibc",
+          "architecture": "aarch64",
+          "nevra": "glibc-0:2.34-290.el9_9.2.aarch64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/aarch64/baseos/os/Packages/g/glibc-2.34-290.el9_9.2.aarch64.rpm",
+          "filename": "glibc-2.34-290.el9_9.2.aarch64.rpm",
+          "sha256": "405f69a242ac4e9c6c4fa9e4b20247262c7743da46034e9563ad1838d9021dc7",
+          "size": 1814712,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "glibc-common",
+          "architecture": "aarch64",
+          "nevra": "glibc-common-0:2.34-290.el9_9.2.aarch64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/aarch64/baseos/os/Packages/g/glibc-common-2.34-290.el9_9.2.aarch64.rpm",
+          "filename": "glibc-common-2.34-290.el9_9.2.aarch64.rpm",
+          "sha256": "87f7e8500b51823fcadab80d8d5dd4e85f2a9feb146e610e3d9f3cdfcc2df8a7",
+          "size": 312197,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "glibc-minimal-langpack",
+          "architecture": "aarch64",
+          "nevra": "glibc-minimal-langpack-0:2.34-290.el9_9.2.aarch64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/aarch64/baseos/os/Packages/g/glibc-minimal-langpack-2.34-290.el9_9.2.aarch64.rpm",
+          "filename": "glibc-minimal-langpack-2.34-290.el9_9.2.aarch64.rpm",
+          "sha256": "aefc5356f338811a3aca7138d505982361de9fd607eeab8db9664376fd31cc7a",
+          "size": 30401,
+          "source_rpm": "glibc-2.34-290.el9_9.2.src.rpm"
+        },
+        {
+          "name": "libgcc",
+          "architecture": "aarch64",
+          "nevra": "libgcc-0:11.5.0-17.el9_9.aarch64",
+          "url": "https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/aarch64/baseos/os/Packages/l/libgcc-11.5.0-17.el9_9.aarch64.rpm",
+          "filename": "libgcc-11.5.0-17.el9_9.aarch64.rpm",
+          "sha256": "d4f1741ec7ff09f7a978794e08f8f4801f8ddb3ba7e2fde182972e3eb71ca588",
+          "size": 83989,
+          "source_rpm": "gcc-11.5.0-17.el9_9.src.rpm"
+        },
         {
           "name": "libstdc++",
           "architecture": "aarch64",
@@ -178,7 +258,7 @@
           "source_rpm": "zlib-1.2.11-40.el9.src.rpm"
         }
       ],
-      "bundle_sha256": "a6fac2c7a819db39927981d55ba9c4656ed6c932fbc89301eba1829bf2a88bcd"
+      "bundle_sha256": "9b4aa7486778a43bc49a9abae2eb7478c9a9226e353e4bafe2bab760fe4d9078"
     }
   },
   "opa": {

@@ -1,5 +1,7 @@
 flowchart LR
-    Client[SQL client] -->|Operator configured authentication and TLS| Trino[Hardened Trino 484]
+    Client[SQL client] -->|Verified TLS 1.3; selected profile| Trino[Hardened Trino 484]
+    Profile[TRINO_CRYPTO_PROFILE: hybrid-pq default or classical-compat] -->|Validated JSSE groups, suites and both protocol directions| Trino
+    Java[Default Java 25: classical residual; opt-in Java 27: upstream-unsupported qualification] --> Trino
     Config[Operator read-only configuration] --> Trino
     Trino --> System[Built-in system catalog]
     Trino -.->|Only with an operator catalog| TPCH[Bundled TPCH generator]

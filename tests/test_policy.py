@@ -41,6 +41,47 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 artifacts.validate(broken)
 
+    def test_runtime_rpm_resolution_and_strict_validation(self):
+        from unittest.mock import patch
+        artifacts = module('artifacts')
+        names = {'glibc', 'glibc-common', 'glibc-minimal-langpack', 'libgcc', 'libstdc++', 'zlib'}
+        self.assertEqual(set(artifacts.RUNTIME_RPMS), names)
+        lock = json.loads((ROOT / 'artifacts/trino.lock.json').read_text())
+        for arch, (machine, _) in artifacts.ARCHES.items():
+            packages = [dict(name=name, architecture=machine, evr='0:1.2-3.el9',
+                             url=artifacts.repositories(arch)['baseos'] + f'Packages/{name[0]}/{name}-1.2-3.el9.{machine}.rpm',
+                             filename=f'{name}-1.2-3.el9.{machine}.rpm', sha256='a' * 64,
+                             size=100, source_rpm='source-1.2-3.el9.src.rpm') for name in sorted(names)]
+            with patch.object(artifacts, 'load_packages', return_value=packages):
+                resolved = artifacts.resolve_rpms(machine)
+            self.assertEqual({p['name'] for p in resolved}, names)
+            self.assertTrue(all(p['nevra'] == f"{p['name']}-0:1.2-3.el9.{machine}" for p in resolved))
+            lock['architectures'][arch]['rpms'] = resolved
+            for broken in (packages[:-1], packages + [packages[0]]):
+                with patch.object(artifacts, 'load_packages', return_value=broken), self.assertRaises(ValueError):
+                    artifacts.resolve_rpms(machine)
+        artifacts.validate(lock)
+        for arch in artifacts.ARCHES:
+            for name in names:
+                for field, value in [('name', 'unknown'), ('nevra', name + '-latest'),
+                                     ('filename', 'other.rpm'), ('url', 'https://example.invalid/file.rpm'),
+                                     ('architecture', 'noarch'), ('sha256', 'bad'), ('size', 0),
+                                     ('source_rpm', 'source-0.1-1.el9.src.rpm')]:
+                    broken = copy.deepcopy(lock)
+                    rpm = next(p for p in broken['architectures'][arch]['rpms'] if p['name'] == name)
+                    rpm[field] = value
+                    with self.subTest(arch=arch, name=name, field=field), self.assertRaises(ValueError):
+                        artifacts.validate(broken)
+            for defect in ('missing', 'duplicate'):
+                broken = copy.deepcopy(lock)
+                rpms = broken['architectures'][arch]['rpms']
+                if defect == 'missing':
+                    rpms.pop()
+                else:
+                    rpms.append(copy.deepcopy(rpms[0]))
+                with self.subTest(arch=arch, defect=defect), self.assertRaises(ValueError):
+                    artifacts.validate(broken)
+
     def test_corrupt_cached_artifact_is_rejected(self):
         artifacts = module('artifacts')
         with tempfile.TemporaryDirectory() as temp:

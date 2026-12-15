@@ -2,19 +2,23 @@ ARG UBI_MINIMAL_IMAGE="registry.access.redhat.com/ubi9/ubi-minimal:9.8@sha256:f2
 ARG UBI_MICRO_IMAGE="registry.access.redhat.com/ubi9/ubi-micro:9.8@sha256:d3499a0896e2d6a1642f922615831bc5c2fd513bbb34f3446cabba530d9d54a2"
 FROM ${UBI_MICRO_IMAGE} AS micro
 FROM ${UBI_MINIMAL_IMAGE} AS builder
+ARG JAVA_VARIANT=java25
 ARG TARGETARCH
 ARG BUNDLE_SHA256
 COPY .artifact-bundle/${TARGETARCH}/ /bundle/
 COPY --from=micro / /final/
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Admission verifies publisher signatures; assembly verifies the locked file set.
-RUN test -n "${BUNDLE_SHA256}" \
+RUN case "$JAVA_VARIANT" in java25|java27-qualification) ;; *) exit 1 ;; esac \
+    && test -n "${BUNDLE_SHA256}" \
     && echo "${BUNDLE_SHA256}  /bundle/SHA256SUMS" | sha256sum --check --strict - \
     && cd /bundle && sha256sum --check --strict SHA256SUMS \
     && test "$(find . -type f ! -path ./SHA256SUMS | wc -l)" = "$(wc -l < SHA256SUMS)" \
     && test -z "$(find . ! -type f ! -type d -print -quit)" \
     && rpmkeys --root /final --checksig /bundle/rpms/*.rpm \
     && rpm --root /final --upgrade /bundle/rpms/*.rpm \
+    && mkdir -p /final/usr/share/trino-ubi \
+    && printf '%s\n' "$JAVA_VARIANT" > /final/usr/share/trino-ubi/java-variant \
     && mkdir -p /final/opt /final/var/lib/trino /final/tmp/trino /final/etc/trino/catalog \
     && cp -a /bundle/trino /final/opt/trino \
     && cp -a /bundle/jre /final/opt/java \
@@ -44,6 +48,7 @@ LABEL org.opencontainers.image.title="Trino on UBI 9" \
 COPY --from=builder /final/ /
 # COPY overlays the base; repeat deletions so inherited files cannot reappear.
 RUN rm -rf /etc/yum.repos.d /etc/pki/rpm-gpg /etc/rhsm /etc/dnf
+COPY --chmod=0444 container/crypto-profile.sh /usr/local/lib/trino/crypto-profile.sh
 COPY --chmod=0555 container/entrypoint.sh /usr/local/bin/trino-entrypoint
 COPY --chmod=0555 container/healthcheck.sh /usr/local/bin/trino-healthcheck
 COPY --chmod=0444 container/config.properties container/node.properties container/log.properties /etc/trino/

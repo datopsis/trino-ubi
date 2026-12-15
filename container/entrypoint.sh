@@ -11,10 +11,12 @@ heap=${TRINO_HEAP_SIZE:-1G}
 [[ $heap =~ ^[1-9][0-9]*[MG]$ ]] || fail 'TRINO_HEAP_SIZE must be an integer followed by M or G'
 
 # Deliberately restricted Java-properties syntax: no escapes, continuations,
-# interpolation or duplicate keys. This keeps guard and JVM interpretations equal.
+# interpolation or duplicate keys. Catalog values alone permit Trino ENV references.
+# This keeps guard and JVM interpretations equal for entrypoint-owned settings.
 declare -A config node auth
 read_properties() {
-    local file=$1 line key value
+    local file=$1 mode=${3:-strict} line key value checked_value
+    local env_reference='\$\{ENV:[^{}]+\}'
     local -n properties=$2
     [[ -s $file && -r $file ]] || fail "missing or unreadable configuration: $file"
     [[ ! -w $file ]] || fail "configuration must be read-only: $file"
@@ -22,7 +24,15 @@ read_properties() {
         [[ -z $line || $line == \#* ]] && continue
         [[ $line =~ ^([a-zA-Z0-9_.-]+)=(.*)$ ]] || fail "invalid key=value configuration: $file"
         key=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
-        [[ $value != *\\* && $value != *"\${"* && $value != *[[:cntrl:]]* ]] || fail "unsupported escape or interpolation: $file ($key)"
+        checked_value=$value
+        if [[ $mode == catalog ]]; then
+            # Trino resolves catalog ENV references. Inspect keys without
+            # expanding values or reading secrets into the guard environment.
+            while [[ $checked_value =~ $env_reference ]]; do
+                checked_value=${checked_value/"${BASH_REMATCH[0]}"/}
+            done
+        fi
+        [[ $value != *\\* && $checked_value != *"\${"* && $value != *[[:cntrl:]]* ]] || fail "unsupported escape or interpolation: $file ($key)"
         [[ ! -v properties[$key] ]] || fail "duplicate property: $file ($key)"
         # Nameref targets a declared associative array, not an arithmetic index.
         # shellcheck disable=SC2004
@@ -119,6 +129,9 @@ else
     [[ ${#trust_options[@]} == 3 ]] || fail 'isolated HTTPS tests require truststore.properties'
     printf 'WARNING: isolated HTTPS test mode waives login; network isolation and authorization remain operator responsibilities.\n' >&2
 fi
+# shellcheck source=container/crypto-profile.sh
+source /usr/local/lib/trino/crypto-profile.sh
+crypto_profile
 # Optional JVM-wide client identity. No password is ever an argument or exported.
 client_options=()
 if [[ -e /etc/trino/client-keystore.properties || -L /etc/trino/client-keystore.properties ]]; then
@@ -150,7 +163,8 @@ if [[ -e /etc/trino/client-keystore.properties || -L /etc/trino/client-keystore.
     client_dir=$(mktemp -d /tmp/trino/client-keystore.XXXXXXXX)
     trap 'rm -rf -- "$client_dir"' EXIT
     # Disable JKS compatibility: PKCS12 means PKCS12, not format autodetection.
-    printf 'keystore.type.compat=false\n' > "$client_dir/security.properties"
+    cat "$crypto_dir/security.properties" > "$client_dir/security.properties"
+    printf 'keystore.type.compat=false\n' >> "$client_dir/security.properties"
     keytool=(/opt/java/bin/keytool "-J-Djava.security.properties=$client_dir/security.properties" -J-Duser.language=en -J-Duser.country=US -J-Duser.timezone=UTC)
     "${keytool[@]}" -list -v -storetype PKCS12 -keystore "$store" -storepass:file "$password_file" > "$client_dir/list" 2>/dev/null || fail 'client keystore: cannot load PKCS12 (invalid format or password)'
     # Check every certificate in every chain, not just the leaf or one alias.
@@ -215,6 +229,6 @@ exec /opt/java/bin/java -server "-Xmx$heap" \
     -Djava.io.tmpdir=/tmp/trino -Duser.home=/var/lib/trino \
     --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector \
     --sun-misc-unsafe-memory-access=allow \
-    "${trust_options[@]}" "${client_options[@]}" "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
+    "${trust_options[@]}" "${client_options[@]}" "${tls_options[@]}" "${node_options[@]}" -Dconfig=/etc/trino/config.properties \
     -Dlog.levels-file=/etc/trino/log.properties -Dlog.enable-console=true \
     -cp '/opt/trino/lib/*' io.trino.server.TrinoServer

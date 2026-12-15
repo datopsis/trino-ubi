@@ -3,6 +3,9 @@
 Uses only Python's standard library and the runner's OpenSSL CLI. Never embeds
 keys/tokens in the image, prints them, or disables certificate verification.
 """
+import contextlib
+import os
+import tls_evidence
 import base64
 import http.server
 import json
@@ -68,6 +71,12 @@ def checks(r, temp):
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     worker = threading.Thread(target=server.serve_forever)
     worker.start()
+    # The existing Python stub remains for the identity fixture. Actual JWKS
+    # requests use OpenSSL 3.5 and a bounded ServerHello relay for KEX evidence.
+    (material / 'jwks').write_bytes(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: ' +
+                                   str(len(jwks)).encode() + b'\r\n\r\n' + jwks)
+    qualification = contextlib.ExitStack()
+    outbound = qualification.enter_context(tls_evidence.jwks_server(material, cert, key))
     try:
         cfg = r.config_copy(temp / 'jwt')
         (cfg / 'tls.pem').write_bytes(key.read_bytes() + cert.read_bytes() + ca.read_bytes())
@@ -94,7 +103,7 @@ def checks(r, temp):
             'internal-communication.https.truststore.path': '/etc/trino/ca.pem',
             'internal-communication.shared-secret': secrets.token_hex(64),
             'discovery.uri': 'https://127.0.0.1:8443',
-            'http-server.authentication.jwt.key-file': f'https://host.docker.internal:{server.server_port}/jwks',
+            'http-server.authentication.jwt.key-file': f'https://host.docker.internal:{outbound.port}/jwks',
             'http-server.authentication.jwt.required-issuer': 'https://rauthy.example.invalid/auth/v1',
             'http-server.authentication.jwt.required-audience': 'trino',
             'http-server.authentication.jwt.principal-field': 'preferred_username',
@@ -111,10 +120,10 @@ def checks(r, temp):
                     subprocess.run(['sudo', 'chgrp', '0', str(file)], check=True)
                     file.chmod(0o440)
 
-        def start(values, insecure=False):
+        def start(values, insecure=False, crypto='hybrid-pq'):
             write(values)
             return r.start(extra=['--add-host', 'host.docker.internal:host-gateway',
-                                  '-v', f'{cfg}:/etc/trino:ro'], port=8443, insecure=insecure)
+                                  '-v', f'{cfg}:/etc/trino:ro', '-e', f'TRINO_CRYPTO_PROFILE={crypto}'], port=8443, insecure=insecure)
 
         name = start(settings)
         context = ssl.create_default_context(cafile=str(ca))
@@ -136,7 +145,10 @@ def checks(r, temp):
             print(f'PASS JWT {label}: valid token, configured principal and real SQL over verified TLS', flush=True)
 
         accepted('HTTPS JWKS')
-        assert hits, 'Trino never fetched the HTTPS JWKS'
+        hybrid = os.environ.get('JAVA_VARIANT', 'java25') == 'java27-qualification'
+        expected = 'X25519MLKEM768' if hybrid else 'X25519'
+        tls_evidence.assert_evidence(outbound, expected, 'Trino-Java-HTTPS-JWKS')
+        tls_evidence.inbound(base, ca, hybrid)
         cases = [('expired', token({'exp': int(time.time()) - 3600})),
                  ('wrong-audience', token({'aud': 'other'})),
                  ('wrong-issuer', token({'iss': 'https://wrong.example.invalid'})),
@@ -153,6 +165,17 @@ def checks(r, temp):
             else:
                 raise AssertionError(f'JWT {label} unexpectedly accepted')
             print(f'PASS JWT {label}: 401', flush=True)
+        r.command('stop', '--time', '30', name)
+
+        # Recreate with the other named profile; a hybrid-capable client must
+        # negotiate only the configured classical group in both directions.
+        outbound.evidence.clear()
+        name = start(settings, crypto='classical-compat')
+        base = r.endpoint(name, 8443, secure=True)
+        r.ready(name, base, context)
+        accepted('classical-compat HTTPS JWKS')
+        tls_evidence.assert_evidence(outbound, 'X25519', 'Trino-Java-HTTPS-JWKS', 'classical-compat')
+        tls_evidence.inbound(base, ca, hybrid, 'classical-compat')
         r.command('stop', '--time', '30', name)
 
         # Change only the trust source; prove the absolute mounted PEM branch.
@@ -200,6 +223,7 @@ def checks(r, temp):
             r.wait_exit(start(settings | change, insecure=True), diagnostic)
             print(f'PASS JWT invalid setting with insecure opt-out: {label}', flush=True)
     finally:
+        qualification.close()
         server.shutdown()
         server.server_close()
         worker.join(timeout=10)

@@ -68,7 +68,7 @@ Actual Lakekeeper and SeaweedFS operations belong to a later integration test.
 
 ## Java and RPMs
 
-Temurin JRE 25.0.5+8 is pinned per architecture and verified by SHA-256 and
+Temurin JRE 25.0.5.1+2 is pinned per architecture and verified by SHA-256 and
 Adoptium detached GPG signature, with full fingerprint
 `3B04D753C9050D9A5D343F39843C48A565F8F04B`. Public key source:
 <https://packages.adoptium.net/artifactory/api/gpg/key/public>.
@@ -115,3 +115,29 @@ Python lint dependencies have a complete `.in` and hash lock in
 has its own binary digest lock. CI action references are full commit SHAs;
 Syft, Trivy and Grype versions are fixed in the workflow. Vulnerability databases
 are intentionally refreshed at scan time, not frozen to preserve a green result.
+
+## Opt-in Java 27 qualification
+
+The default lock and refresh path remain Java 25. A strict overlay in
+`artifacts/java27.lock.json` binds that exact base lock and pins signed Temurin
+27.0.1.1+4 archives for both architectures. See
+[PQ-QUALIFICATION.md](PQ-QUALIFICATION.md) for the selector and provenance digest.
+A base-lock update invalidates the overlay until it is deliberately refreshed.
+No unknown variant, moving release, unsigned artifact or bundle-hash mismatch
+is accepted. Qualification bundle digests are computed in owning CI, then
+reviewed and committed; no local artifact acquisition is needed.
+
+`artifacts/tls-tools.lock.json` pins the OpenSSL/openssl-libs 3.5.10 RPMs used
+only by CI probes. `scripts/tls_tools.py` checks their size/SHA-256, Red Hat
+signatures and NEVRAs before extracting a private CLI. It changes no host
+libraries or runtime image. Downloads reuse the bounded retry implementation.
+
+To propose only a Java 27 overlay in the CI acquisition environment:
+
+```sh
+python3 scripts/artifacts.py refresh --java-variant java27-qualification
+```
+
+This resolves only the exact approved GA release, verifies signatures and both
+extracted bundles, and writes `candidates/java27.lock.json`. It does not update
+Java 25, Trino, RPMs or bases. Normal builds never resolve releases.

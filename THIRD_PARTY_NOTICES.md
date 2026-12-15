@@ -9,8 +9,12 @@ is asserted to cover the entire dependency graph.
 Eclipse Temurin OpenJDK is GPL version 2 with the Classpath Exception and carries
 additional component notices. Its `legal/` tree and release metadata are retained
 under `/opt/java`. Corresponding sources are available from
-<https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5%2B8> and
-<https://github.com/adoptium/jdk25u>. Review source-delivery obligations before
+<https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2> and
+<https://github.com/adoptium/jdk25u>. The opt-in Java 27 qualification variant
+retains the same legal tree and licence terms; its release and corresponding
+source links are at
+<https://github.com/adoptium/temurin27-binaries/releases/tag/jdk-27.0.1.1%2B4>
+and <https://github.com/adoptium/jdk27u>. Review source-delivery obligations before
 publishing a release; this increment publishes nothing.
 
 UBI redistribution is governed by Red Hat's UBI terms and each included package's
