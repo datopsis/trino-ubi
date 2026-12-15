@@ -26,6 +26,20 @@ crypto_profile() {
             *cipher*|*protocol*|*namedGroups*|*provider*) fail "TLS algorithm overrides belong to TRINO_CRYPTO_PROFILE: $key" ;;
         esac
     done
+    # Plugin/catalog clients have their own Airlift settings. They cannot widen
+    # the JVM policy through an independent native algorithm list either.
+    local policy_file
+    local -A component
+    for policy_file in /etc/trino/access-control.properties /etc/trino/catalog/*.properties; do
+        [[ -e $policy_file || -L $policy_file ]] || continue
+        component=()
+        read_properties "$policy_file" component
+        for key in "${!component[@]}"; do
+            case $key in
+                *cipher*|*protocol*|*namedGroups*|*provider*) fail "TLS algorithm overrides belong to TRINO_CRYPTO_PROFILE: $key" ;;
+            esac
+        done
+    done
     # Preserve the shipped JDK's entire disabledAlgorithms policy, including
     # continuations and includes. Add TLS 1.2 to constrain explicit Jetty contexts
     # as well as contexts using jdk.tls.{client,server}.protocols defaults.

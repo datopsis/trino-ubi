@@ -56,7 +56,8 @@ JRE's disabledAlgorithms security policy and additionally disables TLS 1.2
 process-wide, constraining explicitly configured Jetty SSL contexts as well as
 JSSE defaults. It preflights every group independently with the shipped keytool;
 JSSE cannot silently discard an unavailable group from a larger list. Native
-cipher/protocol/group/provider overrides in config.properties are refused.
+cipher/protocol/group/provider overrides in config.properties, access-control
+and catalog properties are refused.
 Startup logs the selected profile, provider, variant, effective groups, suites
 and protocols before opening Trino's listener. Arbitrary JVM option environment
 variables remain forbidden. Client-keystore validation retains strict PKCS12

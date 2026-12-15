@@ -113,6 +113,13 @@ class GuardTests(unittest.TestCase):
                 result = run(values | {key: value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('TLS algorithm overrides', result.stderr)
+            native = etc / 'access-control.properties'
+            native.write_text('access-control.name=opa\nopa.http-client.https.included-cipher=unknown\n')
+            native.chmod(0o440)
+            result = run(values)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('TLS algorithm overrides', result.stderr)
+            native.unlink()
             original = script
             script = script.replace(str(keytool), '/bin/false')
             result = run(values)
