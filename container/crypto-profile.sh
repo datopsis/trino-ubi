@@ -28,12 +28,14 @@ crypto_profile() {
     done
     # Plugin/catalog clients have their own Airlift settings. They cannot widen
     # the JVM policy through an independent native algorithm list either.
-    local policy_file
+    local policy_file mode
     local -A component
     for policy_file in /etc/trino/access-control.properties /etc/trino/catalog/*.properties; do
         [[ -e $policy_file || -L $policy_file ]] || continue
         component=()
-        read_properties "$policy_file" component
+        mode=strict
+        [[ $policy_file != /etc/trino/catalog/* ]] || mode=catalog
+        read_properties "$policy_file" component "$mode"
         for key in "${!component[@]}"; do
             case $key in
                 *cipher*|*protocol*|*namedGroups*|*provider*) fail "TLS algorithm overrides belong to TRINO_CRYPTO_PROFILE: $key" ;;

@@ -281,12 +281,14 @@ def main():
         jwt_runtime.checks(sys.modules[__name__], temp)
         mtls_runtime.checks(sys.modules[__name__], temp)
         cfg = config_copy(temp / 'tpch-default-access-control')
-        shutil.copyfile(ROOT / 'tests/fixtures/tpch.properties', cfg / 'catalog/tpch.properties')
-        tpch = start(extra=['-v', f'{cfg}:/etc/trino:ro'], insecure=True)
+        (cfg / 'catalog/tpch.properties').write_text(
+            'connector.name=${ENV:TRINO_TEST_CONNECTOR}\ntpch.splits-per-node=${ENV:TRINO_TEST_SPLITS}\n')
+        tpch = start(extra=['-v', f'{cfg}:/etc/trino:ro',
+                            '-e', 'TRINO_TEST_CONNECTOR=tpch', '-e', 'TRINO_TEST_SPLITS=2'], insecure=True)
         tpch_base = endpoint(tpch, 8080)
         ready(tpch, tpch_base)
         assert query(tpch_base, 'SELECT count(*) FROM tpch.tiny.nation') == [[25]]
-        print('PASS no access-control configured: unchanged permissive TPCH SQL', flush=True)
+        print('PASS catalog ENV resolver: startup and TPCH SQL with environment-backed values', flush=True)
         command('stop', '--time', '30', tpch)
         empty = temp / 'empty'; empty.mkdir()
         wait_exit(start(extra=['-v', f'{empty}:/etc/trino:ro'], insecure=True), 'config.properties')
@@ -299,6 +301,7 @@ def main():
         wait_exit(start(extra=['-v', f'{cfg}:/etc/trino:rw'], insecure=True), 'configuration must be read-only')
         cases = [('privileged', '\nhttp-server.https.port=443\n', 'unprivileged port'),
                  ('duplicate', '\nhttp-server.http.port=9090\n', 'duplicate property'),
+                 ('interpolation', '\nhttp-server.authentication.type=${ENV:TRINO_TEST_AUTH}\n', 'unsupported escape or interpolation'),
                  ('escape', '\nhttp-server.authentication.type=PASS\\u0057ORD\n', 'unsupported escape'),
                  ('unknown', '\nnot-a-trino-property=true\n', 'not-a-trino-property')]
         for label, extra, message in cases:
