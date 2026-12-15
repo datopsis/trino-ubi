@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "base_lock_sha256": "eec5b4278c8e503309c83f2fe7859834e17d9990f0795c8f6f8d68b0f175b90b",
+  "release": "jdk-27.0.1.1+4",
+  "architectures": {
+    "amd64": {
+      "jre": {
+        "url": "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz",
+        "sha256": "9e15835ca3451a0089aac2c3667c009bc2743b9cb15030a14c6f5ec05f8d5aaf",
+        "size": 62147203,
+        "version": "jdk-27.0.1.1+4",
+        "signature": {
+          "url": "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz.sig",
+          "sha256": "44dd52c7784f971e259ed4386120ebef514960099c11f409af8edeb06ccb42d2",
+          "size": 310
+        },
+        "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
+      },
+      "bundle_sha256": "5471719b6cc9ed540268738fa286443ca02e1d25bd5c3ac940639cb83462eefd"
+    },
+    "arm64": {
+      "jre": {
+        "url": "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_aarch64_linux_hotspot_27.0.1.1_4.tar.gz",
+        "sha256": "335431b750ed364047db057a5ff6a79bc65172f760c3e28af2bedd636eafa77a",
+        "size": 60982791,
+        "version": "jdk-27.0.1.1+4",
+        "signature": {
+          "url": "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_aarch64_linux_hotspot_27.0.1.1_4.tar.gz.sig",
+          "sha256": "727485579dc0cc93626b2f9a9f05b57552bb5baa4fc83563a6421ea2247ba97e",
+          "size": 310
+        },
+        "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
+      },
+      "bundle_sha256": "ad13128dc963fdcb9bb1f7cb1e18b0bb39da3cb46865fa6841ad4c3db2c95f95"
+    }
+  }
+}

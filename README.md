@@ -16,7 +16,7 @@ architecture and configuration only, not production or platform qualification.
   Python functions, remote cache, spooling, or other optional plugin is retained.
   **No default catalog** is shipped. OPA is **opt-in**: no access-control
   configuration, OPA endpoint, or policy is baked into the image.
-- Temurin **JRE 25.0.5+8**, pinned separately for each architecture, with its
+- Temurin **JRE 25.0.5.1+2**, pinned separately for each architecture, with its
   Adoptium GPG signature verified. A compiler/JDK is unnecessary at runtime.
   Trino 484 requires Java 25, at least 25.0.1.
 - Additional UBI RPMs `libstdc++` and `zlib`, pinned by NEVRA and SHA-256 per
@@ -49,6 +49,12 @@ canonical build fetches and verifies the locked bundle first, pre-pulls the
 locked bases, then assembles with networking disabled and pulls disabled.
 Invoking `Containerfile` without the admitted bundle and its locked manifest
 fails; do not manufacture a manifest from unreviewed files.
+
+Java 25 remains the default. The opt-in Java 27 variant is **upstream-unsupported**
+and requires its own passing native qualification jobs. Runtime TLS profiles
+apply to both variants; Java 25 logs a classical residual. See
+[Java 27 / PQ qualification](docs/PQ-QUALIFICATION.md) for selection, evidence and
+unverified boundaries.
 
 ## Isolated single-node test
 

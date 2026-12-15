@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add an opt-in, upstream-unsupported Temurin Java 27 qualification variant with
+  a strict signed-artifact overlay; preserve Java 25 pins and required jobs.
+- Add validated named TLS profiles, TLS 1.3 for both JSSE directions, explicit
+  Java 25 classical residuals and startup policy logs. Reserve unavailable cnsa2.
+- Extend native CI for both variants with actual ServerHello group/protocol
+  evidence on Trino HTTPS, real Java HTTPS JWKS and a Java mTLS outbound probe;
+  retain runtime/identity tests and identical blocking vulnerability gates.
+- Document qualification limits, the outside TLS 1.2 listener gap and integration
+  diagram follow-up. No default switch or full-stack PQ qualification is claimed.
+
 - Pin inherited glibc, glibc-common, glibc-minimal-langpack and libgcc updates
   alongside libstdc++/zlib for both architectures, with verified RPM signatures,
   hashes and exact NEVRAs. Reject unknown, missing, duplicate or inconsistent
