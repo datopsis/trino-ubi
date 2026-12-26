@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "base_lock_sha256": "ea5fe5c4d87d89975c61e6cd2b006bcb33aae78bb4f55b6e178c2081cfe53e81",
+  "base_lock_sha256": "3e9a84d18d6a4256e3af8d4595b53a9be727a8d5ba6d45a58692329f7a4bcd62",
   "release": "jdk-27.0.1.1+4",
   "architectures": {
     "amd64": {

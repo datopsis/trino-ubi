@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Refresh glibc, glibc-common and glibc-minimal-langpack to
+  2.34-290.el9_9.3 for amd64 and arm64 (CVE-2026-146838), with verified
+  RPM signatures and hashes; rebind the Java 27 qualification overlay.
+
 - Add an opt-in, upstream-unsupported Temurin Java 27 qualification variant with
   a strict signed-artifact overlay; preserve Java 25 pins and required jobs.
 - Add validated named TLS profiles, TLS 1.3 for both JSSE directions, explicit
