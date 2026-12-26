@@ -181,7 +181,7 @@
           "source_rpm": "zlib-1.2.11-40.el9.src.rpm"
         }
       ],
-      "bundle_sha256": "318240be02761ebfbe53c2d125f81bbdd8bd64d55d4b5897ab93992fc7106891"
+      "bundle_sha256": "f32c30f081e7f9566a23108d7048edf134945ba98e81240f8b9c6e04af4e202b"
     },
     "arm64": {
       "jre": {
@@ -258,7 +258,7 @@
           "source_rpm": "zlib-1.2.11-40.el9.src.rpm"
         }
       ],
-      "bundle_sha256": "9b4aa7486778a43bc49a9abae2eb7478c9a9226e353e4bafe2bab760fe4d9078"
+      "bundle_sha256": "f8d9d664482fbdc6fd68d336783a907d47a34d6ef62b5ae795d5f78b60ad7fb4"
     }
   },
   "opa": {
