@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "base_lock_sha256": "ea5fe5c4d87d89975c61e6cd2b006bcb33aae78bb4f55b6e178c2081cfe53e81",
+  "base_lock_sha256": "54126f353bac1e8d9492b99fa26c5c5b3619e2a20538a6de5f1aee4cee016640",
   "release": "jdk-27.0.1.1+4",
   "architectures": {
     "amd64": {
@@ -16,7 +16,7 @@
         },
         "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
       },
-      "bundle_sha256": "d661ace360a36031280699d2e40c36de4a24c7c4c97c7eedfb5aa277338522f5"
+      "bundle_sha256": "11bd9cdf99e1bcfe3782ca52ddaee0d66f790fd2599daa87cae7d37e2020eabd"
     },
     "arm64": {
       "jre": {
@@ -31,7 +31,7 @@
         },
         "signer": "3B04D753C9050D9A5D343F39843C48A565F8F04B"
       },
-      "bundle_sha256": "cfad2a6fa5455a00fbad0c9bb117753f32f82b652b7ebd60fbb78a2904f9f64d"
+      "bundle_sha256": "d7b79df1ee42ec4e08ad5bb4bd849aba863a0b003b6bef2df6808b1ed3e1957c"
     }
   }
 }
